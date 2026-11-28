@@ -1,6 +1,6 @@
 import os
 os.environ["DATABASE_URL"] = "sqlite:///./test_valtiera.db"
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import numpy as np
 import pytest
@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.auth import current_user, hash_password, issue_token, verify_password
 from app.db import Base, SessionLocal, engine
 from app.engines.core import ENGINES, calculate
+from app.engines.explanations import normalize_explanation
 from app.data.providers import http as provider_http
 from app.main import (app, initialize_storage, health, run, RunRequest,
                       RiskRequest, update_risk, risk_view, PositionRequest, ExposureCheckRequest, check_proposed_exposure, add_position,
@@ -18,6 +19,7 @@ from app.main import (app, initialize_storage, health, run, RunRequest,
                       JobRequest, enqueue_research, research_job,
                       change_password, PasswordChangeRequest, intelligence_consensus, IntelligenceRequest, logout,
                       summarize_engine_result)
+from app import main as api_module
 from app.models import User, EngineRun, Backtest as BacktestRow, AuditLog, RiskSettings
 from app.worker import process_one
 
@@ -54,6 +56,10 @@ def test_six_engines_return_structured_results(engine_name,prices):
     result=calculate(engine_name,data)
     assert result["engine"]==engine_name and result["observations"]==120 and result["metrics"]
     assert result["data_status"]=="historical"
+    explanation=normalize_explanation(engine_name,result)
+    assert all(key in explanation for key in ("executive_summary","market_outlook","model_performance","key_findings","risk_assessment","final_assessment","technical_explanation"))
+    assert explanation["model_performance"]["observations"]==120
+    assert explanation["final_assessment"]["confidence_level"] is None
 
 def test_options_engine_has_bsm_baseline(prices):
     result=calculate("volatility_options",{"prices":prices,"spot":100,"strike":100,"days_to_expiry":30,"implied_volatility":.25})
@@ -103,14 +109,33 @@ def test_sabr_rejects_invalid_parameters(prices):
     with pytest.raises(ValueError,match="beta"):
         calculate("sabr",{"prices":prices},{"beta":1.5})
 
+@pytest.mark.parametrize("engine_name",["volatility_options","cross_asset"])
+def test_legacy_quant_engine_explanation_schema(engine_name,prices):
+    peer=(np.asarray(prices)*np.exp(.01*np.sin(np.arange(len(prices))/9))).tolist()
+    data={"prices":prices,"peer_prices":peer,"spot":prices[-1],"strike":prices[-1],"days_to_expiry":30,"implied_volatility":.25}
+    result=calculate(engine_name,data)
+    explanation=normalize_explanation(engine_name,result)
+    assert explanation["model_name"]
+    assert explanation["risk_assessment"]["limitations"]
+    assert explanation["final_assessment"]["confidence_level"] is None
+
 def test_result_summary_uses_only_the_latest_structured_output(monkeypatch,user,db):
     monkeypatch.delenv("GEMINI_API_KEY",raising=False)
-    result={"engine":"heston","model_version":"test","observations":120,"metrics":{"calibration_status":"NOT_CALIBRATED","forecast_volatility_median_pct":[21.0,22.0],"interpretation":"Scenario only."}}
+    result={"engine":"heston","model_version":"test","observations":120,"metrics":{"calibration_status":"NOT_CALIBRATED","current_annualized_volatility_pct":21.0,"forecast_volatility_median_pct":[21.0,22.0],"interpretation":"Scenario only."}}
     record=EngineRun(user_id=user.id,engine="heston",model_version="test",result=result); db.add(record); db.commit(); db.refresh(record)
     summary=summarize_engine_result("heston",RunRequest(data={"result":{**result,"execution_id":record.id}}),user,db)
-    assert summary["status"]=="FALLBACK_NO_API_KEY"
-    assert "NOT_CALIBRATED" in summary["simple_explanation"]
-    assert "21.0" in summary["technical_explanation"]
+    assert summary["explanation_origin"]=="Local template explanation"
+    explanation=summary["explanation"]
+    assert any(item["value"]=="NOT_CALIBRATED" for item in explanation["model_performance"]["other_metrics"])
+    assert any(item["value"]==21.0 for item in explanation["model_performance"]["other_metrics"])
+    assert "FALLBACK" not in str(summary)
+    monkeypatch.setenv("GEMINI_API_KEY","test-only-secret")
+    def unavailable(*args,**kwargs): raise URLError("internal provider debug detail")
+    monkeypatch.setattr(api_module,"urlopen",unavailable)
+    failed_llm=summarize_engine_result("heston",RunRequest(data={"result":{**result,"execution_id":record.id}}),user,db)
+    assert failed_llm["explanation_origin"]=="Local template explanation"
+    assert "test-only-secret" not in str(failed_llm)
+    assert "internal provider debug detail" not in str(failed_llm)
     with pytest.raises(HTTPException) as error:
         summarize_engine_result("sabr",RunRequest(data={"result":result}),user,db)
     assert error.value.status_code==422

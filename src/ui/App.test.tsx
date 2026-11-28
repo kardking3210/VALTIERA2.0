@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import App from './App';
+import App, { ModelExplanation } from './App';
 
 vi.mock('./ChartPanel', () => ({ default: () => <div>Chart preview</div> }));
 
@@ -15,6 +15,31 @@ describe('quantitative terminal navigation', () => {
       return new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }));
     vi.stubGlobal('scrollTo', vi.fn());
+  });
+
+  it('renders normalized explanations without raw payloads or internal fallback codes', () => {
+    render(<ModelExplanation summary={{
+      explanation_origin: 'Local template explanation',
+      disclosure: 'Research only.',
+      status: 'FALLBACK_NO_API_KEY',
+      raw: { metrics: [1, 2, 3] },
+      explanation: {
+        executive_summary: 'Gradient Boosting analyzed 100 historical observations.',
+        market_outlook: { direction: 'Bullish', note: 'Reported signal only.', predicted_return_pct: 0.5, predicted_price: null, signal_strength: null },
+        model_performance: { observations: 100, training_observations: 75, testing_observations: 25, out_of_sample_accuracy_pct: 52, rmse: 0.01, rmse_unit: 'log-return units', mae: 0.008, mae_unit: 'log-return units', other_metrics: [] },
+        model_configuration: { parameters: [], inputs: [] },
+        key_findings: ['Holdout accuracy was 52%.'],
+        risk_assessment: { limitations: ['One chronological holdout.'], uncertainty: 'Sample dependent.', predictive_value: 'Not demonstrated.' },
+        final_assessment: { direction: 'Bullish', confidence_level: null, conclusion: 'Requires validation.' },
+        technical_explanation: 'Five lagged returns were used.'
+      }
+    }} />);
+    expect(screen.getByText('EXECUTIVE SUMMARY')).toBeInTheDocument();
+    expect(screen.getByText('MODEL PERFORMANCE')).toBeInTheDocument();
+    expect(screen.getByText('Out-of-sample directional accuracy')).toBeInTheDocument();
+    expect(screen.getByText((_, element) => element?.tagName === 'B' && element.textContent === '52 %')).toBeInTheDocument();
+    expect(screen.queryByText(/FALLBACK_NO_API_KEY|\[1,2,3\]|\[object Object\]/)).not.toBeInTheDocument();
+    expect(screen.getByText((_, element) => element?.tagName === 'SMALL' && element.textContent?.startsWith('Local template explanation') === true)).toBeInTheDocument();
   });
 
   it('renders the public landing page with a terminal entry point', () => {

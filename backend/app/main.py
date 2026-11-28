@@ -1,7 +1,8 @@
 """VALTIERA quantitative research API; market charts are provided by the external chart embed."""
-import asyncio, hashlib, json, logging, os, time
+import asyncio, hashlib, json, logging, os, re, time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -17,7 +18,8 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 from .auth import bearer, current_user, hash_password, issue_token, verify_password
 from .db import Base, SessionLocal, get_db, initialize_storage as initialize_database
-from .engines.core import calculate, ENGINES, VERSION as ENGINE_VERSION, _exponential, _garch_fit, _wilder_rsi
+from .engines.core import calculate, ENGINES, LEGACY_ENGINES, VERSION as ENGINE_VERSION, _exponential, _garch_fit, _wilder_rsi
+from .engines.explanations import normalize_explanation
 from .data.providers.binance import fetch_candles, latest_quote, top_of_book as binance_book
 from .data.providers import alpaca as alpaca_provider
 from .data.providers import fmp as fmp_provider
@@ -491,8 +493,8 @@ def engines():
 
 @app.post("/engines/{engine_name}/summarize")
 def summarize_engine_result(engine_name:str,request:RunRequest,user:User=Depends(current_user),db:Session=Depends(get_db)):
-    """Explain only a successful, structured output from a research engine; never generate missing metrics."""
-    if engine_name not in ENGINES: raise HTTPException(404,"Unknown research engine")
+    """Generate a normalized, user-facing explanation from a persisted quantitative run."""
+    if engine_name not in set(ENGINES)|set(LEGACY_ENGINES): raise HTTPException(404,"Unknown research engine")
     result=request.data.get("result")
     if not isinstance(result,dict) or result.get("engine")!=engine_name or not isinstance(result.get("metrics"),dict):
         raise HTTPException(422,"Provide the latest successful analysis result for this engine.")
@@ -501,41 +503,57 @@ def summarize_engine_result(engine_name:str,request:RunRequest,user:User=Depends
     saved=db.query(EngineRun).filter_by(id=execution_id,user_id=user.id,engine=engine_name).first()
     if not saved: raise HTTPException(404,"Saved analysis not found for this account.")
     result={**saved.result,"execution_id":saved.id}
-    metrics=result["metrics"]
-    def compact(value):
-        if isinstance(value,dict): return {str(key):compact(item) for key,item in value.items()}
-        if isinstance(value,list):
-            if len(value)<=40: return [compact(item) for item in value]
-            numbers=[float(item) for item in value if isinstance(item,(int,float)) and np.isfinite(item)]
-            summary={"observation_count":len(value),"first_values":value[:5],"last_values":value[-5:]}
-            if numbers: summary.update(minimum=min(numbers),maximum=max(numbers))
-            return summary
-        return value
-    compact_metrics=compact(metrics)
-    evidence={key:value for key,value in compact_metrics.items() if value is not None}
-    limitations=[str(metrics[k]) for k in ("interpretation","method") if isinstance(metrics.get(k),str)]
-    simple=f"{engine_name.replace('_',' ').title()} completed on {result.get('observations','unknown')} historical observations. The returned measurements are {json.dumps(evidence,allow_nan=False)[:1800]}. These describe the supplied sample and model assumptions; they do not establish a future outcome."
-    technical=f"Engine: {engine_name}; version: {result.get('model_version','unknown')}; observations: {result.get('observations','unknown')}; data status: {result.get('data_status','unspecified')}. Structured metrics: {json.dumps(compact_metrics,allow_nan=False)[:5000]}. Limitations: {' '.join(limitations) or 'Interpret using the documented method and input assumptions.'}"
-    provider="deterministic structured explanation"; status="FALLBACK_NO_API_KEY"
+    explanation=normalize_explanation(engine_name,result)
+    origin="Local template explanation"
     api_key=os.getenv("GEMINI_API_KEY","").strip()
     if api_key:
-        prompt=("Explain the supplied completed quantitative analysis in two sections named Simple Explanation and Technical Explanation. "
-                "Use only facts and numbers in the JSON. Do not invent forecasts, probabilities, calibration, validation, data freshness, or recommendations. "
-                "State material limitations and what could invalidate the interpretation. If a metric is null or unavailable, say so.\n"+json.dumps({"engine":engine_name,"result":{**result,"metrics":compact_metrics}},separators=(",",":"),allow_nan=False)[:12000])
-        payload={"contents":[{"role":"user","parts":[{"text":prompt}]}],"generationConfig":{"temperature":0.1,"maxOutputTokens":700}}
+        narrative_schema={"executive_summary":"string","market_outlook_note":"string","key_findings":["string"],"risk_uncertainty":"string","risk_predictive_value":"string","final_conclusion":"string","technical_explanation":"string"}
+        prompt=("Rewrite the supplied deterministic quantitative explanation in concise professional language. Return only JSON matching the requested schema. "
+                "Use only the provided facts. Do not add or change numbers, directions, confidence, predictions, metrics, or units. Do not claim profitability or recommendations. "
+                "Keep metric values and final direction in the deterministic schema untouched; write only narrative text. No raw JSON, metadata, API status, or implementation details in narrative strings.\n"
+                +json.dumps({"schema":narrative_schema,"facts":explanation},separators=(",",":"),allow_nan=False)[:12000])
+        payload={"contents":[{"role":"user","parts":[{"text":prompt}]}],"generationConfig":{"temperature":0.1,"maxOutputTokens":900,"responseMimeType":"application/json"}}
         model_name=os.getenv("GEMINI_MODEL","gemini-3.5-flash-lite").strip()
         req=URLRequest(f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model_name,safe='')}:generateContent",data=json.dumps(payload).encode(),headers={"Content-Type":"application/json","x-goog-api-key":api_key},method="POST")
         try:
             with urlopen(req,timeout=18) as response: generated=json.loads(response.read())
             text_out="\n".join(part.get("text","").strip() for part in generated["candidates"][0]["content"]["parts"] if part.get("text"))
-            if text_out:
-                provider=model_name; status="AVAILABLE"
-                split_at=text_out.lower().find("technical explanation")
-                simple=text_out[:split_at].replace("Simple Explanation", "", 1).strip(" *:\n") if split_at>=0 else text_out
-                technical=text_out[split_at+len("technical explanation"):].strip(" *:\n") if split_at>=0 else text_out
-            else: status="FALLBACK_EMPTY_RESPONSE"
-        except (HTTPError,URLError,TimeoutError,OSError,ValueError,KeyError,IndexError,TypeError): status="FALLBACK_API_UNAVAILABLE"
-    return {"engine":engine_name,"simple_explanation":simple,"technical_explanation":technical,"provider":provider,"status":status,"source_execution_id":result.get("execution_id"),"disclosure":"Explanation is based only on the submitted completed result. It does not verify the source data, model assumptions, or future performance."}
+            generated_narrative=json.loads(text_out)
+            allowed={"executive_summary":"executive_summary","market_outlook_note":"market_outlook","risk_uncertainty":"uncertainty","risk_predictive_value":"predictive_value","final_conclusion":"final_conclusion","technical_explanation":"technical_explanation"}
+            valid=set(generated_narrative)==set((*allowed.keys(),"key_findings"))
+            for key,target in allowed.items():
+                value=generated_narrative.get(key)
+                if not isinstance(value,str) or not value.strip() or len(value)>1200: valid=False; break
+                if key=="market_outlook_note": explanation["market_outlook"]["note"]=value.strip()
+                elif key in ("risk_uncertainty","risk_predictive_value"): explanation["risk_assessment"][target]=value.strip()
+                elif key=="final_conclusion": explanation["final_assessment"][target]=value.strip()
+                else: explanation[target]=value.strip()
+            findings=generated_narrative.get("key_findings")
+            if not isinstance(findings,list) or len(findings)>8 or any(not isinstance(item,str) or len(item)>300 for item in findings): valid=False
+            generated_text=" ".join([str(generated_narrative.get(key,"")) for key in (*allowed.keys(),)]+[item for item in findings if isinstance(item,str)] if isinstance(findings,list) else [str(generated_narrative.get(key,"")) for key in allowed])
+            def numeric_tokens(value):
+                if isinstance(value,dict): return [number for item in value.values() for number in numeric_tokens(item)]
+                if isinstance(value,(list,tuple)): return [number for item in value for number in numeric_tokens(item)]
+                if isinstance(value,(int,float)) and not isinstance(value,bool): return [Decimal(str(value))]
+                if isinstance(value,str):
+                    output=[]
+                    for token in re.findall(r"(?<![A-Za-z_])[-+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?",value,re.I):
+                        try: output.append(Decimal(token))
+                        except InvalidOperation: pass
+                    return output
+                return []
+            supported_numbers=set(numeric_tokens(explanation))
+            if any(number not in supported_numbers for number in numeric_tokens(generated_text)): valid=False
+            if any(mark in generated_text for mark in ("{","}","[","]")) or re.search(r"fallback|api key|exception|traceback|status code",generated_text,re.I): valid=False
+            direction=explanation["final_assessment"]["direction"].lower(); text_lower=generated_text.lower()
+            opposite="bearish" if direction=="bullish" else "bullish" if direction=="bearish" else None
+            if opposite and opposite in text_lower: valid=False
+            if direction=="neutral" and ("bullish" in text_lower or "bearish" in text_lower): valid=False
+            if valid: explanation["key_findings"]=[item.strip() for item in findings]; origin="AI-generated explanation"
+            else: explanation=normalize_explanation(engine_name,result)
+        except (HTTPError,URLError,TimeoutError,OSError,ValueError,KeyError,IndexError,TypeError):
+            explanation=normalize_explanation(engine_name,result)
+    return {"explanation":explanation,"explanation_origin":origin,"disclosure":"This explanation describes the saved model output and its assumptions. It is not investment advice or evidence of future performance."}
 
 @app.post("/intelligence/consensus")
 def intelligence_consensus(req:IntelligenceRequest,user:User=Depends(current_user),db:Session=Depends(get_db)):
