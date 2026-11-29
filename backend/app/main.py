@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from .auth import bearer, current_user, hash_password, issue_token, verify_password
 from .db import Base, SessionLocal, get_db, initialize_storage as initialize_database
 from .engines.core import calculate, ENGINES, LEGACY_ENGINES, VERSION as ENGINE_VERSION, _exponential, _garch_fit, _wilder_rsi
+from .engines.market_analysis import analyze as analyze_market
 from .engines.explanations import normalize_explanation
 from .data.providers.binance import fetch_candles, latest_quote, top_of_book as binance_book
 from .data.providers import alpaca as alpaca_provider
@@ -46,7 +47,7 @@ async def lifespan(_app):
 app=FastAPI(title="VALTIERA Research API",version="1.0.0",description="Persistent quantitative research workspace. No investment execution is provided.",lifespan=lifespan)
 origins=[x.strip() for x in os.getenv("CORS_ORIGINS","http://localhost:5173,http://127.0.0.1:5173,http://localhost:5176,http://127.0.0.1:5176").split(",") if x.strip()]
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=["GET","POST","PUT","DELETE"],allow_headers=["Content-Type","Authorization"])
-STARTED=datetime.now(timezone.utc); login_attempts={}; market_summary_attempts={}
+STARTED=datetime.now(timezone.utc); login_attempts={}; market_summary_attempts={}; market_summary_cache={}
 SERVICE_STATUS="PRODUCTION" if os.getenv("VERCEL")=="1" else "DEVELOPMENT"
 
 class RunRequest(BaseModel):
@@ -446,6 +447,9 @@ def market_summary(data:MarketSummaryRequest,request:Request):
     attempts=[t for t in market_summary_attempts.get(client,[]) if now-t<60]
     if len(attempts)>=6: raise HTTPException(429,"Market summaries are limited to 6 requests per minute")
     attempts.append(now); market_summary_attempts[client]=attempts
+    cache_key=(data.provider,data.symbol.upper(),data.timeframe,data.exchange.upper())
+    cached=market_summary_cache.get(cache_key)
+    if cached and now-cached[0]<30: return cached[1]
     if data.provider=="index": raise HTTPException(422,"Index history is not configured. The chart is available, but VALTIERA has no historical index data provider connected; no other asset was substituted.")
     if data.provider=="crypto" and data.exchange.upper() not in {"BINANCE","NOT SPECIFIED"}: raise HTTPException(422,"Crypto history is currently connected to Binance Spot only. Select the Binance chart listing or use a provider with matching exchange coverage; no other exchange data was substituted.")
     if data.provider=="equity" and data.exchange.upper() not in {"NOT SPECIFIED","NASDAQ","NYSE","NYSEARCA","NYSE ARCA","ARCA","AMEX","NYSEAMERICAN","NYSE AMERICAN"}: raise HTTPException(422,"Equity history is connected to US listings through Alpaca IEX. This chart exchange cannot be mapped safely to that feed; no other listing was substituted.")
@@ -459,31 +463,34 @@ def market_summary(data:MarketSummaryRequest,request:Request):
     if not isinstance(candles,list) or not candles: raise HTTPException(502,"Market data provider returned no usable candles for the selected instrument")
     if market.get("symbol","").upper()!=data.symbol.upper(): raise HTTPException(502,"Market data provider returned candles for a different instrument")
     if market.get("timeframe")!=data.timeframe: raise HTTPException(502,"Market data provider returned candles for a different timeframe")
-    if len(candles)<60: raise HTTPException(422,"At least 60 completed candles are required for the market summary")
+    if len(candles)<30: raise HTTPException(422,"At least 30 completed candles are required for a market summary; longer averages will be marked unavailable until enough history exists.")
     for candle in candles:
         if not isinstance(candle,dict): raise HTTPException(502,"Market data provider returned malformed candles")
         values=[candle.get(key) for key in ("open","high","low","close","volume")]
         if any(not isinstance(value,(int,float)) or not np.isfinite(value) for value in values) or min(values[:4])<=0 or values[4]<0 or values[1]<max(values[0],values[3]) or values[2]>min(values[0],values[3]):
             raise HTTPException(502,"Market data provider returned invalid OHLCV candles")
-    closes=np.asarray([candle["close"] for candle in candles],dtype=float)
-    returns=np.diff(np.log(closes))
-    latest=float(closes[-1]); sma20=float(np.mean(closes[-20:])); sma50=float(np.mean(closes[-50:]))
-    rsi_series=_wilder_rsi(closes,14); rsi=float(rsi_series[-1]) if np.isfinite(rsi_series[-1]) else 50.0
-    change=float((closes[-1]/closes[-min(50,len(closes))]-1)*100)
-    sample_vol=float(np.std(returns[-50:],ddof=1)*100) if len(returns[-50:])>1 else 0.0
-    ema12=_exponential(closes,12); ema26=_exponential(closes,26); macd_line=ema12-ema26; macd_signal=_exponential(macd_line,9)
-    macd=float(macd_line[-1]-macd_signal[-1])
-    lows=np.asarray([candle["low"] for candle in candles[-50:]],dtype=float); highs=np.asarray([candle["high"] for candle in candles[-50:]],dtype=float)
-    support=float(np.min(lows)); resistance=float(np.max(highs))
-    volumes=np.asarray([candle["volume"] for candle in candles],dtype=float)
-    volume_avg=float(np.mean(volumes[-20:])); volume_pct=float((volumes[-1]/volume_avg-1)*100) if volume_avg>0 else None
-    direction=int(latest>sma20)+int(latest>sma50)+int(change>0)
-    opposite=int(latest<sma20)+int(latest<sma50)+int(change<0)
-    verdict="Bullish" if direction>=2 and direction>opposite else "Bearish" if opposite>=2 and opposite>direction else "Neutral"
-    facts={"symbol":market.get("symbol",data.symbol.upper()),"provider":data.provider,"exchange":data.exchange,"timeframe":data.timeframe,"verdict":verdict,"latest_close":latest,"change_pct_window":change,"sma20":sma20,"sma50":sma50,"macd":macd,"macd_signal":float(macd_signal[-1]),"support":support,"resistance":resistance,"volume_vs_average_pct":volume_pct,"rsi14":rsi,"sample_volatility_pct_per_bar":sample_vol,"observations":len(candles),"data_timestamp":market["fetched_at"]}
-    fallback=(f"FINAL VERDICT: {verdict}. {data.symbol.upper()} has changed {change:+.2f}% over the latest {min(50,len(closes))} bars. "
-              f"The latest close is {'above' if latest>=sma20 else 'below'} its 20-bar average and {'above' if latest>=sma50 else 'below'} its 50-bar average. "
-              f"RSI(14) is {rsi:.1f}; per-bar sample volatility is {sample_vol:.3f}%. This is a historical, rules-based snapshot, not a forecast or trade instruction.")
+    metrics=analyze_market(candles)
+    verdict=metrics["verdict"]
+    facts={**metrics,"symbol":market.get("symbol",data.symbol.upper()),"provider":data.provider,"exchange":data.exchange,"timeframe":data.timeframe,"data_timestamp":market["fetched_at"],"source":market["source"],"latest_bar_timestamp":datetime.fromtimestamp(candles[-1].get("time",0),timezone.utc).isoformat() if candles[-1].get("time") else None,"sample_volatility_pct_per_bar":metrics.get("historical_volatility_pct_per_bar")}
+    # Fetch one independently sampled higher timeframe when the provider supports it.
+    broader_tf="1w" if data.timeframe in {"1d","1w"} else "1d"
+    try:
+        if data.provider=="crypto": broader=fetch_candles(data.symbol,broader_tf,220)
+        elif data.provider=="equity": broader=alpaca_provider.fetch_bars(data.symbol,broader_tf,220)
+        elif data.provider in {"forex","futures","commodities"}: broader=fmp_provider.fetch_bars(data.provider,data.symbol,broader_tf,220)
+        else: broader=None
+        broader_candles=broader.get("candles",[]) if broader else []
+        if broader and broader.get("symbol","").upper()==data.symbol.upper() and broader.get("timeframe")==broader_tf and len(broader_candles)>=30:
+            broad_metrics=analyze_market(broader_candles)
+            facts["multi_timeframe"]={"selected":{"timeframe":data.timeframe,"verdict":verdict,"trend":metrics["short_term_trend"]},"broader":{"timeframe":broader_tf,"verdict":broad_metrics["verdict"],"trend":broad_metrics["short_term_trend"],"observations":len(broader_candles),"source":broader["source"]},"agreement":verdict==broad_metrics["verdict"]}
+            facts["broader_trend"]=broad_metrics["short_term_trend"]
+        else: facts["multi_timeframe"]={"selected":{"timeframe":data.timeframe,"verdict":verdict,"trend":metrics["short_term_trend"]},"broader":{"timeframe":broader_tf,"trend":"Unavailable: insufficient provider history"},"agreement":None}
+    except Exception:
+        facts["multi_timeframe"]={"selected":{"timeframe":data.timeframe,"verdict":verdict,"trend":metrics["short_term_trend"]},"broader":{"timeframe":broader_tf,"trend":"Unavailable: provider history could not be retrieved"},"agreement":None}
+    score_description="; ".join(facts["bullish_evidence"][:2]+facts["bearish_evidence"][:2]) or "Indicators are mixed or insufficient."
+    fallback=(f"{verdict}: {data.symbol.upper()} is {facts['short_term_trend'].lower()} short term and {facts['broader_trend'].lower()} on the 50-bar view. "
+              f"Momentum is {facts['momentum_condition'].lower()}; RSI(14) is {facts['rsi14'] if facts['rsi14'] is not None else 'unavailable'}, and ATR is {facts['atr_pct']:.2f}% of price per bar when available. "
+              f"Evidence: {score_description} Direction score {facts['direction_score']:+d} ({facts['direction_score_method']}). This historical technical snapshot is not a forecast or trade instruction.")
     summary=fallback; provider="deterministic rules"; llm_status="UNCONFIGURED"
     api_key=os.getenv("GEMINI_API_KEY","").strip()
     if api_key:
@@ -507,7 +514,9 @@ def market_summary(data:MarketSummaryRequest,request:Request):
                 break
             except (URLError,TimeoutError,OSError,ValueError,KeyError,IndexError,TypeError):
                 llm_status="FALLBACK_API_UNAVAILABLE"; break
-    return {"symbol":market.get("symbol",data.symbol.upper()),"provider":data.provider,"exchange":data.exchange,"timeframe":data.timeframe,"summary":summary,"verdict":verdict,"metrics":facts,"model":provider,"llm_status":llm_status,"data_source":market["source"],"data_timestamp":market["fetched_at"]}
+    result={"symbol":market.get("symbol",data.symbol.upper()),"provider":data.provider,"exchange":data.exchange,"timeframe":data.timeframe,"summary":summary,"verdict":verdict,"metrics":facts,"model":provider,"llm_status":llm_status,"data_source":market["source"],"data_timestamp":market["fetched_at"],"data_freshness":"closed candles; provider timestamp shown"}
+    market_summary_cache[cache_key]=(time.time(),result)
+    return result
 
 @app.get("/engines")
 def engines():
