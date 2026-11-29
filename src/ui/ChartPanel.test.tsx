@@ -40,6 +40,12 @@ describe('chart synchronized market summary', () => {
     const widgetConfig = document.querySelector('.tradingview-widget-container script')?.textContent;
     expect(widgetConfig).toContain('NASDAQ:NVDA');
     expect(widgetConfig).toContain('"allow_symbol_change":false');
+    for (const ticker of ['TSLA', 'AAPL']) {
+      fireEvent.change(screen.getByLabelText('Chart instrument'), { target: { value: `NASDAQ:${ticker}` } });
+      fireEvent.blur(screen.getByLabelText('Chart instrument'));
+      fireEvent.click(screen.getByRole('button', { name: 'Summarize market' }));
+      await waitFor(() => expect(post).toHaveBeenLastCalledWith('/market-data/summary', { symbol: ticker, timeframe: '1d', provider: 'equity', exchange: 'NASDAQ' }));
+    }
     fireEvent.change(screen.getByLabelText('Chart instrument'), { target: { value: 'NYSE:BRK.B' } });
     fireEvent.blur(screen.getByLabelText('Chart instrument'));
     fireEvent.click(screen.getByRole('button', { name: 'Summarize market' }));

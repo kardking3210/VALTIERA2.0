@@ -144,6 +144,8 @@ def test_result_summary_uses_only_the_latest_structured_output(monkeypatch,user,
 @pytest.mark.parametrize(("asset_provider","symbol","timeframe","source"),[
     ("crypto","SOLUSDT","15m","Binance SOL candles"),
     ("equity","NVDA","1d","Alpaca NVDA candles"),
+    ("equity","TSLA","5m","Alpaca TSLA candles"),
+    ("equity","AAPL","5m","Alpaca AAPL candles"),
     ("equity","BRK.B","1d","Alpaca NVDA candles"),
     ("forex","EURUSD","1d","FMP EURUSD candles"),
 ])
