@@ -150,6 +150,8 @@ def test_result_summary_uses_only_the_latest_structured_output(monkeypatch,user,
     ("equity","AAPL","1h","Alpaca AAPL candles"),
     ("crypto","BTCUSDT","1h","Binance BTC candles"),
     ("crypto","ETHUSDT","4h","Binance ETH candles"),
+    ("forex","EUR/USD","1d","Twelve Data EUR/USD candles"),
+    ("forex","GBP/USD","30m","Twelve Data GBP/USD candles"),
     ("equity","BRK.B","1d","Alpaca NVDA candles"),
     ("forex","EURUSD","1d","FMP EURUSD candles"),
     ("index","^GSPC","1d","FMP S&P 500 index candles"),
@@ -164,6 +166,8 @@ def test_market_summary_fetches_the_requested_instrument_and_provider(monkeypatc
         fetch=monkeypatch.setattr(api_module,"fetch_candles",lambda requested,interval,limit: (assert_requested(requested,symbol,interval,timeframe),market)[1])
     elif asset_provider=="equity":
         monkeypatch.setattr(api_module.alpaca_provider,"fetch_bars",lambda requested,interval,limit: (assert_requested(requested,symbol,interval,timeframe),market)[1])
+    elif asset_provider=="forex":
+        monkeypatch.setattr(api_module.twelvedata_provider,"fetch_bars",lambda requested,interval,limit: (assert_requested(requested,symbol,interval,timeframe),market)[1])
     else:
         monkeypatch.setattr(api_module.fmp_provider,"fetch_bars",lambda provider,requested,interval,limit: (assert_requested(requested,symbol,interval,timeframe),market)[1])
     monkeypatch.delenv("GEMINI_API_KEY",raising=False)
@@ -225,6 +229,41 @@ def test_crypto_summary_rejects_exchange_mismatch_instead_of_querying_binance():
         market_summary(MarketSummaryRequest(symbol="BTCUSD",timeframe="1h",provider="crypto",exchange="COINBASE"),request)
     assert error.value.status_code==422
     assert "no other exchange data was substituted" in error.value.detail.lower()
+
+def test_twelvedata_forex_adapter_normalizes_provider_response_and_missing_volume(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.data.providers import twelvedata
+    monkeypatch.setenv("TWELVE_DATA_API_KEY","test-key")
+    start=datetime.now(timezone.utc)-timedelta(days=5)
+    values=[]
+    for index in range(50):
+        stamp=(start+timedelta(hours=index)).strftime("%Y-%m-%d %H:%M:%S")
+        value=1.08+index*.0001
+        values.append({"datetime":stamp,"open":str(value),"high":str(value+.0002),"low":str(value-.0002),"close":str(value+.0001)})
+    def fake_fetch(request,timeout):
+        assert "symbol=EUR%2FUSD" in request.full_url
+        assert "interval=1h" in request.full_url
+        assert "apikey=test-key" in request.full_url
+        return {"meta":{"symbol":"EUR/USD"},"values":values}
+    monkeypatch.setattr(twelvedata,"fetch_json",fake_fetch)
+    result=twelvedata.fetch_bars("EUR/USD","1h",30)
+    assert result["symbol"]=="EUR/USD"
+    assert result["provider_symbol"]=="EUR/USD"
+    assert result["source"]=="Twelve Data Forex"
+    assert result["volume_available"] is False
+    assert len(result["candles"])==30
+    assert result["candles"][-1]["volume"] is None
+    metrics=api_module.analyze_market(result["candles"])
+    assert metrics["rsi14"] is not None
+    assert metrics["volume_available"] is False
+    assert metrics["volume_trend"]=="unavailable"
+    assert metrics["volume_vs_20bar_average_pct"] is None
+
+def test_twelvedata_forex_requires_backend_key(monkeypatch):
+    from app.data.providers import twelvedata
+    monkeypatch.delenv("TWELVE_DATA_API_KEY",raising=False)
+    with pytest.raises(RuntimeError,match="TWELVE_DATA_API_KEY"):
+        twelvedata.fetch_bars("GBPUSD","1d",30)
 
 def test_equity_summary_rejects_foreign_exchange_instead_of_mapping_to_us_ticker(monkeypatch):
     called=[]

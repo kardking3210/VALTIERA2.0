@@ -24,6 +24,7 @@ from .engines.explanations import normalize_explanation
 from .data.providers.binance import fetch_candles, latest_quote, top_of_book as binance_book
 from .data.providers import alpaca as alpaca_provider
 from .data.providers import fmp as fmp_provider
+from .data.providers import twelvedata as twelvedata_provider
 from .data.providers import alpaca_paper as broker_paper
 from .models import AuditLog, Backtest, EngineRun, PaperAccount, PaperOrder, Position, ResearchJob, RevokedSession, RiskSettings, ServiceHeartbeat, User
 
@@ -61,13 +62,13 @@ class IntelligenceRequest(BaseModel):
     data: dict
     parameters: dict=Field(default_factory=dict)
 class MarketHistoryRequest(BaseModel):
-    symbol: str=Field(default="BTCUSDT",min_length=5,max_length=20,pattern=r"^[A-Za-z0-9]+$")
+    symbol: str=Field(default="BTCUSDT",min_length=5,max_length=20,pattern=r"^[A-Za-z0-9/]+$")
     timeframe: str="1d"
     limit: int=Field(default=500,ge=30,le=1000)
     peer_symbol: str|None=Field(default=None,min_length=5,max_length=20,pattern=r"^[A-Za-z0-9]+$")
     provider: Literal["crypto","equity","forex","futures","commodities"]="crypto"
 class MarketSummaryRequest(BaseModel):
-    symbol: str=Field(default="BTCUSDT",min_length=1,max_length=21,pattern=r"^\^?[A-Za-z0-9.]+$")
+    symbol: str=Field(default="BTCUSDT",min_length=1,max_length=21,pattern=r"^\^?[A-Za-z0-9./]+$")
     timeframe: str="1h"
     provider: Literal["crypto","equity","index","forex","futures","commodities"]="crypto"
     exchange: str=Field(default="Not specified",max_length=32)
@@ -205,18 +206,20 @@ def market_history(request:MarketHistoryRequest=Depends()):
     try:
         if request.provider=="crypto": primary=fetch_candles(request.symbol,request.timeframe,request.limit)
         elif request.provider=="equity": primary=alpaca_provider.fetch_bars(request.symbol,request.timeframe,request.limit)
+        elif request.provider=="forex": primary=twelvedata_provider.fetch_bars(request.symbol,request.timeframe,request.limit)
         else: primary=fmp_provider.fetch_bars(request.provider,request.symbol,request.timeframe,request.limit)
         candles=primary["candles"]
         prices=np.asarray([candle["close"] for candle in candles],dtype=float)
         returns=np.diff(np.log(prices))
         interval=request.timeframe
-        periods=({"1m":525600,"3m":175200,"5m":105120,"15m":35040,"30m":17520,"1h":8760,"2h":4380,"4h":2190,"6h":1460,"8h":1095,"12h":730,"1d":365,"3d":122,"1w":52,"1M":12}[interval] if request.provider=="crypto" else {"1m":98280,"5m":19656,"15m":6552,"1h":1638,"4h":504,"1d":252,"1w":52}[interval])
+        periods=({"1m":525600,"3m":175200,"5m":105120,"15m":35040,"30m":17520,"1h":8760,"2h":4380,"4h":2190,"6h":1460,"8h":1095,"12h":730,"1d":365,"3d":122,"1w":52,"1M":12}[interval] if request.provider=="crypto" else {"1m":374400,"5m":74880,"15m":24960,"30m":12480,"1h":6240,"4h":1560,"1d":252,"1w":52}[interval] if request.provider=="forex" else {"1m":98280,"5m":19656,"15m":6552,"30m":3276,"1h":1638,"4h":504,"1d":252,"1w":52}[interval])
         sample_vol=float(np.std(returns,ddof=1)*100) if len(returns)>1 else 0.0
         annual_vol=sample_vol*float(np.sqrt(periods))
         peer_candles=[]
         if request.peer_symbol:
             if request.provider=="crypto": peer=fetch_candles(request.peer_symbol,request.timeframe,request.limit)
             elif request.provider=="equity": peer=alpaca_provider.fetch_bars(request.peer_symbol,request.timeframe,request.limit)
+            elif request.provider=="forex": peer=twelvedata_provider.fetch_bars(request.peer_symbol,request.timeframe,request.limit)
             else: peer=fmp_provider.fetch_bars(request.provider,request.peer_symbol,request.timeframe,request.limit)
             peer_by_time={candle["time"]:candle for candle in peer["candles"]}
             aligned=[candle for candle in candles if candle["time"] in peer_by_time]
@@ -237,7 +240,7 @@ def market_coverage():
         {"asset_class":"us_equities","provider":"Alpaca IEX","status":"AVAILABLE_CONFIGURED" if alpaca_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["history","live trades","bars"],"feed":"IEX only; not consolidated US market coverage"},
         {"asset_class":"indices","provider":"FMP","status":"AVAILABLE_HISTORY_ONLY" if fmp_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["daily history","weekly history"],"note":"Index symbol coverage and historical-data entitlements depend on the FMP account plan."},
         {"asset_class":"futures","provider":"FMP","status":"AVAILABLE_HISTORY_ONLY" if fmp_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["daily history","weekly history"],"note":"Symbol coverage depends on FMP plan; exchange-direct futures feed is not configured."},
-        {"asset_class":"forex","provider":"FMP","status":"AVAILABLE_HISTORY_ONLY" if fmp_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["daily history","weekly history"]},
+        {"asset_class":"forex","provider":"Twelve Data","status":"AVAILABLE_HISTORY_ONLY" if twelvedata_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["1m","5m","15m","30m","1h","4h","1d","1w"],"note":"Intraday access and request limits depend on the Twelve Data plan; FX spot volume may be unavailable."},
         {"asset_class":"commodities","provider":"FMP","status":"AVAILABLE_HISTORY_ONLY" if fmp_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["daily history","weekly history"]},
     ]}
 
@@ -455,6 +458,7 @@ def market_summary(data:MarketSummaryRequest,request:Request):
     try:
         if data.provider=="crypto": market=fetch_candles(data.symbol,data.timeframe,220)
         elif data.provider=="equity": market=alpaca_provider.fetch_bars(data.symbol,data.timeframe,220)
+        elif data.provider=="forex": market=twelvedata_provider.fetch_bars(data.symbol,data.timeframe,220)
         else: market=fmp_provider.fetch_bars(data.provider,data.symbol,data.timeframe,220)
     except ValueError as exc: raise HTTPException(422,str(exc)) from None
     except RuntimeError as exc: raise HTTPException(502,str(exc)) from None
@@ -465,8 +469,10 @@ def market_summary(data:MarketSummaryRequest,request:Request):
     if len(candles)<30: raise HTTPException(422,"At least 30 completed candles are required for a market summary; longer averages will be marked unavailable until enough history exists.")
     for candle in candles:
         if not isinstance(candle,dict): raise HTTPException(502,"Market data provider returned malformed candles")
-        values=[candle.get(key) for key in ("open","high","low","close","volume")]
-        if any(not isinstance(value,(int,float)) or not np.isfinite(value) for value in values) or min(values[:4])<=0 or values[4]<0 or values[1]<max(values[0],values[3]) or values[2]>min(values[0],values[3]):
+        values=[candle.get(key) for key in ("open","high","low","close")]
+        volume=candle.get("volume")
+        volume_valid=(data.provider=="forex" and volume is None) or (isinstance(volume,(int,float)) and np.isfinite(volume) and volume>=0)
+        if any(not isinstance(value,(int,float)) or not np.isfinite(value) for value in values) or not volume_valid or min(values)<=0 or values[1]<max(values[0],values[3]) or values[2]>min(values[0],values[3]):
             raise HTTPException(502,"Market data provider returned invalid OHLCV candles")
     metrics=analyze_market(candles)
     verdict=metrics["verdict"]
@@ -476,7 +482,8 @@ def market_summary(data:MarketSummaryRequest,request:Request):
     try:
         if data.provider=="crypto": broader=fetch_candles(data.symbol,broader_tf,220)
         elif data.provider=="equity": broader=alpaca_provider.fetch_bars(data.symbol,broader_tf,220)
-        elif data.provider in {"index","forex","futures","commodities"}: broader=fmp_provider.fetch_bars(data.provider,data.symbol,broader_tf,220)
+        elif data.provider=="forex": broader=twelvedata_provider.fetch_bars(data.symbol,broader_tf,220)
+        elif data.provider in {"index","futures","commodities"}: broader=fmp_provider.fetch_bars(data.provider,data.symbol,broader_tf,220)
         else: broader=None
         broader_candles=broader.get("candles",[]) if broader else []
         if broader and broader.get("symbol","").upper()==data.symbol.upper() and broader.get("timeframe")==broader_tf and len(broader_candles)>=30:
@@ -513,7 +520,7 @@ def market_summary(data:MarketSummaryRequest,request:Request):
                 break
             except (URLError,TimeoutError,OSError,ValueError,KeyError,IndexError,TypeError):
                 llm_status="FALLBACK_API_UNAVAILABLE"; break
-    result={"symbol":market.get("symbol",data.symbol.upper()),"provider":data.provider,"exchange":data.exchange,"timeframe":data.timeframe,"summary":summary,"verdict":verdict,"metrics":facts,"model":provider,"llm_status":llm_status,"data_source":market["source"],"data_timestamp":market["fetched_at"],"data_freshness":"closed candles; provider timestamp shown"}
+    result={"symbol":market.get("symbol",data.symbol.upper()),"provider":data.provider,"exchange":data.exchange,"timeframe":data.timeframe,"summary":summary,"verdict":verdict,"metrics":facts,"model":provider,"llm_status":llm_status,"data_source":market["source"],"volume_available":market.get("volume_available",True),"data_timestamp":market["fetched_at"],"data_freshness":"closed candles; provider timestamp shown"}
     market_summary_cache[cache_key]=(time.time(),result)
     return result
 

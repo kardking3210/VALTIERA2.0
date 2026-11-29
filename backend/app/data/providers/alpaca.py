@@ -10,7 +10,7 @@ from urllib.request import Request
 from .http import fetch_json
 
 REST = "https://data.alpaca.markets/v2"
-INTERVALS = {"1m": ("1Min", 60), "5m": ("5Min", 300), "15m": ("15Min", 900), "1h": ("1Hour", 3600), "4h": ("1Hour", 14400), "1d": ("1Day", 86400), "1w": ("1Day", 604800)}
+INTERVALS = {"1m": ("1Min", 60), "5m": ("5Min", 300), "15m": ("15Min", 900), "30m": ("30Min", 1800), "1h": ("1Hour", 3600), "4h": ("1Hour", 14400), "1d": ("1Day", 86400), "1w": ("1Day", 604800)}
 
 
 def credentials() -> tuple[str,str] | None:
@@ -45,7 +45,7 @@ def fetch_bars(symbol: str, timeframe: str = "1d", limit: int = 500) -> dict:
     if not re.fullmatch(r"[A-Z0-9][A-Z0-9.]{0,15}", symbol):
         raise ValueError("Use a valid US equity symbol such as AAPL")
     if timeframe not in INTERVALS:
-        raise ValueError("Alpaca IEX supports 1m, 5m, 15m, 1h, 4h, 1d and 1w bars")
+        raise ValueError("Alpaca IEX supports 1m, 5m, 15m, 30m, 1h, 4h, 1d and 1w bars")
     if not 30 <= limit <= 1000:
         raise ValueError("Candle limit must be from 30 to 1000")
     interval, seconds = INTERVALS[timeframe]
