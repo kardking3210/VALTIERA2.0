@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { ArrowRight, ArrowUpRight, BarChart3, BookOpen, ChevronDown, ChevronRight, CircleHelp, Database, FlaskConical, Gauge, Globe2, LineChart, LogIn, LogOut, Menu, Play, RefreshCw, Shield, SlidersHorizontal, X } from 'lucide-react';
 import { api, apiBase, authToken, post } from '../data/api';
 import { models, researchWorkspaces, type Model } from '../data/models';
-import ChartPanel, { marketDataSymbol, type ChartMarket } from './ChartPanel';
+import ChartPanel, { type ChartMarket } from './ChartPanel';
 
 type Page = 'models' | 'backtest' | 'markets' | 'risk' | 'paper' | 'architecture';
 type User = { id: number; name: string; email: string };
@@ -102,31 +102,8 @@ function Landing({ onExplore, onSignIn }: { onExplore: () => void; onSignIn: () 
 function Metric({ label, value, sub }: { label: string; value: string; sub: string }) { return <div className="terminal-metric"><span>{label}</span><b>{value}</b><small>{sub}</small></div>; }
 
 function Markets() {
-  const [market, setMarket] = useState<ChartMarket>({ symbol: 'BINANCE:BTCUSDT', provider: 'crypto', timeframe: '1h' });
-  return <><div className="page-heading"><div><div className="eyebrow">MARKETS / INTERACTIVE TERMINAL</div><h1>Market terminal</h1><p>Price action, volume and chart tools in one full-size workspace.</p></div><span className="readonly-chip"><span/> PAPER ONLY</span></div><LiveMarketFeed market={market}/><ChartPanel market={market} onMarketChange={setMarket}/></>;
-}
-
-function LiveMarketFeed({ market }: { market: ChartMarket }) {
-  const symbol = marketDataSymbol(market.symbol, market.provider);
-  const timeframe = market.timeframe;
-  const [status, setStatus] = useState('CONNECTING'); const [candle, setCandle] = useState<any>(null);
-  useEffect(() => {
-    let socket: WebSocket | null = null; let retry: number | undefined; let stopped = false;
-    setCandle(null);
-    if (market.provider !== 'crypto') { setStatus('STREAM NOT AVAILABLE'); return () => { stopped = true; }; }
-    if (!/^[A-Z0-9]{5,20}$/.test(symbol)) { setStatus('INVALID SYMBOL'); return () => { stopped = true; }; }
-    if (!apiBase) { setStatus('API URL REQUIRED'); return () => { stopped = true; }; }
-    const connect = () => {
-      const scheme = apiBase.startsWith('https:') ? 'wss:' : 'ws:'; const host = apiBase.replace(/^https?:/, '');
-      socket = new WebSocket(`${scheme}${host}/ws/market/crypto/${symbol}/${timeframe}`);
-      socket.onopen = () => setStatus('CONNECTED');
-      socket.onmessage = event => { try { const packet = JSON.parse(event.data); if (packet.type === 'status') setStatus(packet.status); if (packet.type === 'candle') { setCandle(packet.candle); setStatus('LIVE'); } } catch { setStatus('STREAM ERROR'); } };
-      socket.onerror = () => setStatus('RECONNECTING'); socket.onclose = () => { if (!stopped) { setStatus('RECONNECTING'); retry = window.setTimeout(connect, 2500); } };
-    };
-    setStatus('CONNECTING'); connect();
-    return () => { stopped = true; if (retry) window.clearTimeout(retry); socket?.close(); };
-  }, [symbol, timeframe, market.provider]);
-  return <section className="data-panel live-feed-panel"><div className="live-feed-heading"><div><span className="eyebrow">{market.provider === 'crypto' ? 'PUBLIC CRYPTO STREAM / CLOSED CANDLES MARKED' : 'MARKET DATA STREAM'}</span><b>Market data feed · {market.symbol} · {timeframe}</b></div></div><div className="live-feed-values"><span className={`feed-state ${status==='LIVE'?'feed-ready':''}`}><i/>{status}</span>{candle && <><span>LAST {Number(candle.close).toLocaleString(undefined,{maximumFractionDigits:8})}</span><span>BAR {new Date(candle.time*1000).toLocaleTimeString()}</span><span>{candle.closed?'CLOSED CANDLE':'UPDATING CANDLE'}</span></>}</div><small>{market.provider === 'crypto' ? 'Streaming the selected crypto pair and timeframe.' : 'A live stream is not configured for the selected data provider.'} No exchange order is placed.</small></section>;
+  const market: ChartMarket = { symbol: 'NASDAQ:NVDA', provider: 'equity', timeframe: '5m' };
+  return <><div className="page-heading"><div><div className="eyebrow">MARKETS / INTERACTIVE TERMINAL</div><h1>Market terminal</h1><p>Price action, volume and chart tools in one full-size workspace.</p></div><span className="readonly-chip"><span/> PAPER ONLY</span></div><ChartPanel market={market}/></>;
 }
 
 function PaperTrading({ user, onLogin }: { user: User | null; onLogin: () => void }) {

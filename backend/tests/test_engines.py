@@ -164,7 +164,7 @@ def test_market_summary_fetches_the_requested_instrument_and_provider(monkeypatc
     monkeypatch.delenv("GEMINI_API_KEY",raising=False)
     api_module.market_summary_attempts.clear()
     request=Request({"type":"http","method":"POST","path":"/market-data/summary","headers":[],"client":("summary-test",8000),"scheme":"http","server":("testserver",80),"query_string":b""})
-    exchange="BINANCE" if asset_provider=="crypto" else "TEST"
+    exchange="BINANCE" if asset_provider=="crypto" else "NYSE" if symbol=="BRK.B" else "NASDAQ" if asset_provider=="equity" else "TEST"
     result=market_summary(MarketSummaryRequest(symbol=symbol,timeframe=timeframe,provider=asset_provider,exchange=exchange),request)
     assert result["symbol"]==symbol
     assert result["timeframe"]==timeframe
@@ -219,6 +219,17 @@ def test_crypto_summary_rejects_exchange_mismatch_instead_of_querying_binance():
         market_summary(MarketSummaryRequest(symbol="BTCUSD",timeframe="1h",provider="crypto",exchange="COINBASE"),request)
     assert error.value.status_code==422
     assert "no other exchange data was substituted" in error.value.detail.lower()
+
+def test_equity_summary_rejects_foreign_exchange_instead_of_mapping_to_us_ticker(monkeypatch):
+    called=[]
+    monkeypatch.setattr(api_module.alpaca_provider,"fetch_bars",lambda *args: called.append(args))
+    api_module.market_summary_attempts.clear()
+    request=Request({"type":"http","method":"POST","path":"/market-data/summary","headers":[],"client":("equity-exchange-check",8000),"scheme":"http","server":("testserver",80),"query_string":b""})
+    with pytest.raises(HTTPException) as error:
+        market_summary(MarketSummaryRequest(symbol="VOD",timeframe="1d",provider="equity",exchange="LSE"),request)
+    assert error.value.status_code==422
+    assert "no other listing was substituted" in error.value.detail.lower()
+    assert called==[]
 
 def test_provider_http_retries_transient_but_never_access_denied(monkeypatch):
     calls=[]

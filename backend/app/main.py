@@ -448,23 +448,25 @@ def market_summary(data:MarketSummaryRequest,request:Request):
     attempts.append(now); market_summary_attempts[client]=attempts
     if data.provider=="index": raise HTTPException(422,"Index history is not configured. The chart is available, but VALTIERA has no historical index data provider connected; no other asset was substituted.")
     if data.provider=="crypto" and data.exchange.upper() not in {"BINANCE","NOT SPECIFIED"}: raise HTTPException(422,"Crypto history is currently connected to Binance Spot only. Select the Binance chart listing or use a provider with matching exchange coverage; no other exchange data was substituted.")
+    if data.provider=="equity" and data.exchange.upper() not in {"NOT SPECIFIED","NASDAQ","NYSE","NYSEARCA","NYSE ARCA","ARCA","AMEX","NYSEAMERICAN","NYSE AMERICAN"}: raise HTTPException(422,"Equity history is connected to US listings through Alpaca IEX. This chart exchange cannot be mapped safely to that feed; no other listing was substituted.")
     try:
         if data.provider=="crypto": market=fetch_candles(data.symbol,data.timeframe,220)
         elif data.provider=="equity": market=alpaca_provider.fetch_bars(data.symbol,data.timeframe,220)
         else: market=fmp_provider.fetch_bars(data.provider,data.symbol,data.timeframe,220)
     except ValueError as exc: raise HTTPException(422,str(exc)) from None
     except RuntimeError as exc: raise HTTPException(502,str(exc)) from None
-    candles=market["candles"]
-    closes=np.asarray([candle["close"] for candle in candles],dtype=float)
-    returns=np.diff(np.log(closes))
+    candles=market.get("candles") if isinstance(market,dict) else None
+    if not isinstance(candles,list) or not candles: raise HTTPException(502,"Market data provider returned no usable candles for the selected instrument")
     if market.get("symbol","").upper()!=data.symbol.upper(): raise HTTPException(502,"Market data provider returned candles for a different instrument")
     if market.get("timeframe")!=data.timeframe: raise HTTPException(502,"Market data provider returned candles for a different timeframe")
     if len(candles)<60: raise HTTPException(422,"At least 60 completed candles are required for the market summary")
-    if not np.isfinite(closes).all() or np.any(closes<=0): raise HTTPException(502,"Market data provider returned invalid close prices")
     for candle in candles:
+        if not isinstance(candle,dict): raise HTTPException(502,"Market data provider returned malformed candles")
         values=[candle.get(key) for key in ("open","high","low","close","volume")]
-        if any(value is None or not np.isfinite(value) for value in values) or min(values[:4])<=0 or values[4]<0 or candle["high"]<max(candle["open"],candle["close"]) or candle["low"]>min(candle["open"],candle["close"]):
+        if any(not isinstance(value,(int,float)) or not np.isfinite(value) for value in values) or min(values[:4])<=0 or values[4]<0 or values[1]<max(values[0],values[3]) or values[2]>min(values[0],values[3]):
             raise HTTPException(502,"Market data provider returned invalid OHLCV candles")
+    closes=np.asarray([candle["close"] for candle in candles],dtype=float)
+    returns=np.diff(np.log(closes))
     latest=float(closes[-1]); sma20=float(np.mean(closes[-20:])); sma50=float(np.mean(closes[-50:]))
     rsi_series=_wilder_rsi(closes,14); rsi=float(rsi_series[-1]) if np.isfinite(rsi_series[-1]) else 50.0
     change=float((closes[-1]/closes[-min(50,len(closes))]-1)*100)
