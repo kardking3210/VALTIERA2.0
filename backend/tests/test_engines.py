@@ -18,7 +18,7 @@ from app.main import (app, initialize_storage, health, run, RunRequest,
                       portfolio, delete_position, BacktestRequest, backtest, backtest_history,
                       JobRequest, enqueue_research, research_job,
                       change_password, PasswordChangeRequest, intelligence_consensus, IntelligenceRequest, logout,
-                      summarize_engine_result)
+                      summarize_engine_result, market_summary, MarketSummaryRequest)
 from app import main as api_module
 from app.models import User, EngineRun, Backtest as BacktestRow, AuditLog, RiskSettings
 from app.worker import process_one
@@ -139,6 +139,84 @@ def test_result_summary_uses_only_the_latest_structured_output(monkeypatch,user,
     with pytest.raises(HTTPException) as error:
         summarize_engine_result("sabr",RunRequest(data={"result":result}),user,db)
     assert error.value.status_code==422
+
+
+@pytest.mark.parametrize(("asset_provider","symbol","timeframe","source"),[
+    ("crypto","SOLUSDT","15m","Binance SOL candles"),
+    ("equity","NVDA","1d","Alpaca NVDA candles"),
+    ("equity","BRK.B","1d","Alpaca NVDA candles"),
+    ("forex","EURUSD","1d","FMP EURUSD candles"),
+])
+def test_market_summary_fetches_the_requested_instrument_and_provider(monkeypatch,asset_provider,symbol,timeframe,source):
+    candles=[]
+    for index in range(80):
+        close=100 + index * .2 + np.sin(index / 4)
+        candles.append({"time":1_700_000_000 + index * 900,"open":close-.1,"high":close+.5,"low":close-.5,"close":close,"volume":1000+index,"close_time":1_700_000_899_000+index*900_000})
+    market={"symbol":symbol,"timeframe":timeframe,"candles":candles,"source":source,"fetched_at":"2026-01-01T00:00:00+00:00"}
+    if asset_provider=="crypto":
+        fetch=monkeypatch.setattr(api_module,"fetch_candles",lambda requested,interval,limit: (assert_requested(requested,symbol,interval,timeframe),market)[1])
+    elif asset_provider=="equity":
+        monkeypatch.setattr(api_module.alpaca_provider,"fetch_bars",lambda requested,interval,limit: (assert_requested(requested,symbol,interval,timeframe),market)[1])
+    else:
+        monkeypatch.setattr(api_module.fmp_provider,"fetch_bars",lambda provider,requested,interval,limit: (assert_requested(requested,symbol,interval,timeframe),market)[1])
+    monkeypatch.delenv("GEMINI_API_KEY",raising=False)
+    api_module.market_summary_attempts.clear()
+    request=Request({"type":"http","method":"POST","path":"/market-data/summary","headers":[],"client":("summary-test",8000),"scheme":"http","server":("testserver",80),"query_string":b""})
+    exchange="BINANCE" if asset_provider=="crypto" else "TEST"
+    result=market_summary(MarketSummaryRequest(symbol=symbol,timeframe=timeframe,provider=asset_provider,exchange=exchange),request)
+    assert result["symbol"]==symbol
+    assert result["timeframe"]==timeframe
+    assert result["provider"]==asset_provider
+    assert result["data_source"]==source
+    assert result["metrics"]["observations"]==80
+    assert result["metrics"]["support"]==min(c["low"] for c in candles[-50:])
+    assert "macd" in result["metrics"] and "volume_vs_average_pct" in result["metrics"]
+
+
+def assert_requested(actual_symbol,expected_symbol,actual_timeframe,expected_timeframe):
+    assert (actual_symbol,actual_timeframe)==(expected_symbol,expected_timeframe)
+
+
+def test_alpaca_four_hour_timeframe_aggregates_hourly_session_candles(monkeypatch):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    exchange_tz=ZoneInfo("America/New_York"); rows=[]; trading_day=datetime(2026,1,5)
+    for day_offset in range(30):
+        day=trading_day+timedelta(days=day_offset)
+        if day.weekday()>=5: continue
+        for hour in range(7):
+            timestamp=datetime(day.year,day.month,day.day,9,30,tzinfo=exchange_tz)+timedelta(hours=hour)
+            value=100+len(rows)
+            rows.append({"t":timestamp.isoformat(),"o":value,"h":value+1,"l":value-1,"c":value,"v":10})
+    monkeypatch.setattr(api_module.alpaca_provider,"configured",lambda:True)
+    def get(_path,params):
+        assert params["timeframe"]=="1Hour" and params["limit"]==120
+        return {"bars":rows}
+    monkeypatch.setattr(api_module.alpaca_provider,"_get",get)
+    result=api_module.alpaca_provider.fetch_bars("AAPL","4h",30)
+    assert result["timeframe"]=="4h"
+    assert len(result["candles"])>=30
+    assert result["candles"][0]["volume"]==40
+    assert result["candles"][0]["close"]==result["candles"][0]["open"]+3
+    assert result["candles"][1]["open"]==result["candles"][0]["open"]+4
+
+
+def test_index_summary_fails_clearly_without_substituting_an_asset():
+    api_module.market_summary_attempts.clear()
+    request=Request({"type":"http","method":"POST","path":"/market-data/summary","headers":[],"client":("index-check",8000),"scheme":"http","server":("testserver",80),"query_string":b""})
+    with pytest.raises(HTTPException) as error:
+        market_summary(MarketSummaryRequest(symbol="NIFTY",timeframe="1d",provider="index",exchange="NSE"),request)
+    assert error.value.status_code==422
+    assert "no other asset was substituted" in error.value.detail
+
+
+def test_crypto_summary_rejects_exchange_mismatch_instead_of_querying_binance():
+    api_module.market_summary_attempts.clear()
+    request=Request({"type":"http","method":"POST","path":"/market-data/summary","headers":[],"client":("exchange-check",8000),"scheme":"http","server":("testserver",80),"query_string":b""})
+    with pytest.raises(HTTPException) as error:
+        market_summary(MarketSummaryRequest(symbol="BTCUSD",timeframe="1h",provider="crypto",exchange="COINBASE"),request)
+    assert error.value.status_code==422
+    assert "no other exchange data was substituted" in error.value.detail.lower()
 
 def test_provider_http_retries_transient_but_never_access_denied(monkeypatch):
     calls=[]

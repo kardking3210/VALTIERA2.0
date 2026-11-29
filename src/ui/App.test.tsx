@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App, { ModelExplanation } from './App';
 
-vi.mock('./ChartPanel', () => ({ default: () => <div>Chart preview</div> }));
+vi.mock('./ChartPanel', () => ({ default: () => <div>Chart preview</div>, marketDataSymbol: (symbol: string) => symbol.split(':').pop()?.toUpperCase() || '' }));
 
 describe('quantitative terminal navigation', () => {
   beforeEach(() => {

@@ -66,9 +66,10 @@ class MarketHistoryRequest(BaseModel):
     peer_symbol: str|None=Field(default=None,min_length=5,max_length=20,pattern=r"^[A-Za-z0-9]+$")
     provider: Literal["crypto","equity","forex","futures","commodities"]="crypto"
 class MarketSummaryRequest(BaseModel):
-    symbol: str=Field(default="BTCUSDT",min_length=5,max_length=20,pattern=r"^[A-Za-z0-9]+$")
+    symbol: str=Field(default="BTCUSDT",min_length=1,max_length=20,pattern=r"^[A-Za-z0-9.]+$")
     timeframe: str="1h"
-    provider: Literal["crypto"]="crypto"
+    provider: Literal["crypto","equity","index","forex","futures","commodities"]="crypto"
+    exchange: str=Field(default="Not specified",max_length=32)
 class Credentials(BaseModel):
     email: str=Field(min_length=3,max_length=255)
     password: str=Field(min_length=8,max_length=128)
@@ -233,6 +234,7 @@ def market_coverage():
     return {"providers":[
         {"asset_class":"crypto","provider":"Binance Spot","status":"AVAILABLE_PUBLIC","capabilities":["history","live quotes","candles"]},
         {"asset_class":"us_equities","provider":"Alpaca IEX","status":"AVAILABLE_CONFIGURED" if alpaca_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["history","live trades","bars"],"feed":"IEX only; not consolidated US market coverage"},
+        {"asset_class":"indices","provider":"Not configured","status":"UNAVAILABLE","capabilities":[],"note":"No historical index data provider is connected."},
         {"asset_class":"futures","provider":"FMP","status":"AVAILABLE_HISTORY_ONLY" if fmp_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["daily history","weekly history"],"note":"Symbol coverage depends on FMP plan; exchange-direct futures feed is not configured."},
         {"asset_class":"forex","provider":"FMP","status":"AVAILABLE_HISTORY_ONLY" if fmp_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["daily history","weekly history"]},
         {"asset_class":"commodities","provider":"FMP","status":"AVAILABLE_HISTORY_ONLY" if fmp_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["daily history","weekly history"]},
@@ -444,20 +446,39 @@ def market_summary(data:MarketSummaryRequest,request:Request):
     attempts=[t for t in market_summary_attempts.get(client,[]) if now-t<60]
     if len(attempts)>=6: raise HTTPException(429,"Market summaries are limited to 6 requests per minute")
     attempts.append(now); market_summary_attempts[client]=attempts
-    try: market=fetch_candles(data.symbol,data.timeframe,220)
+    if data.provider=="index": raise HTTPException(422,"Index history is not configured. The chart is available, but VALTIERA has no historical index data provider connected; no other asset was substituted.")
+    if data.provider=="crypto" and data.exchange.upper() not in {"BINANCE","NOT SPECIFIED"}: raise HTTPException(422,"Crypto history is currently connected to Binance Spot only. Select the Binance chart listing or use a provider with matching exchange coverage; no other exchange data was substituted.")
+    try:
+        if data.provider=="crypto": market=fetch_candles(data.symbol,data.timeframe,220)
+        elif data.provider=="equity": market=alpaca_provider.fetch_bars(data.symbol,data.timeframe,220)
+        else: market=fmp_provider.fetch_bars(data.provider,data.symbol,data.timeframe,220)
     except ValueError as exc: raise HTTPException(422,str(exc)) from None
     except RuntimeError as exc: raise HTTPException(502,str(exc)) from None
     candles=market["candles"]
     closes=np.asarray([candle["close"] for candle in candles],dtype=float)
     returns=np.diff(np.log(closes))
+    if market.get("symbol","").upper()!=data.symbol.upper(): raise HTTPException(502,"Market data provider returned candles for a different instrument")
+    if market.get("timeframe")!=data.timeframe: raise HTTPException(502,"Market data provider returned candles for a different timeframe")
+    if len(candles)<60: raise HTTPException(422,"At least 60 completed candles are required for the market summary")
+    if not np.isfinite(closes).all() or np.any(closes<=0): raise HTTPException(502,"Market data provider returned invalid close prices")
+    for candle in candles:
+        values=[candle.get(key) for key in ("open","high","low","close","volume")]
+        if any(value is None or not np.isfinite(value) for value in values) or min(values[:4])<=0 or values[4]<0 or candle["high"]<max(candle["open"],candle["close"]) or candle["low"]>min(candle["open"],candle["close"]):
+            raise HTTPException(502,"Market data provider returned invalid OHLCV candles")
     latest=float(closes[-1]); sma20=float(np.mean(closes[-20:])); sma50=float(np.mean(closes[-50:]))
     rsi_series=_wilder_rsi(closes,14); rsi=float(rsi_series[-1]) if np.isfinite(rsi_series[-1]) else 50.0
     change=float((closes[-1]/closes[-min(50,len(closes))]-1)*100)
     sample_vol=float(np.std(returns[-50:],ddof=1)*100) if len(returns[-50:])>1 else 0.0
+    ema12=_exponential(closes,12); ema26=_exponential(closes,26); macd_line=ema12-ema26; macd_signal=_exponential(macd_line,9)
+    macd=float(macd_line[-1]-macd_signal[-1])
+    lows=np.asarray([candle["low"] for candle in candles[-50:]],dtype=float); highs=np.asarray([candle["high"] for candle in candles[-50:]],dtype=float)
+    support=float(np.min(lows)); resistance=float(np.max(highs))
+    volumes=np.asarray([candle["volume"] for candle in candles],dtype=float)
+    volume_avg=float(np.mean(volumes[-20:])); volume_pct=float((volumes[-1]/volume_avg-1)*100) if volume_avg>0 else None
     direction=int(latest>sma20)+int(latest>sma50)+int(change>0)
     opposite=int(latest<sma20)+int(latest<sma50)+int(change<0)
-    verdict="Bullish" if direction>=2 and direction>opposite else "Bearish" if opposite>=2 and opposite>direction else "Mixed"
-    facts={"symbol":data.symbol.upper(),"timeframe":data.timeframe,"verdict":verdict,"latest_close":latest,"change_pct_window":change,"sma20":sma20,"sma50":sma50,"rsi14":rsi,"sample_volatility_pct_per_bar":sample_vol,"observations":len(candles),"data_timestamp":market["fetched_at"]}
+    verdict="Bullish" if direction>=2 and direction>opposite else "Bearish" if opposite>=2 and opposite>direction else "Neutral"
+    facts={"symbol":market.get("symbol",data.symbol.upper()),"provider":data.provider,"exchange":data.exchange,"timeframe":data.timeframe,"verdict":verdict,"latest_close":latest,"change_pct_window":change,"sma20":sma20,"sma50":sma50,"macd":macd,"macd_signal":float(macd_signal[-1]),"support":support,"resistance":resistance,"volume_vs_average_pct":volume_pct,"rsi14":rsi,"sample_volatility_pct_per_bar":sample_vol,"observations":len(candles),"data_timestamp":market["fetched_at"]}
     fallback=(f"FINAL VERDICT: {verdict}. {data.symbol.upper()} has changed {change:+.2f}% over the latest {min(50,len(closes))} bars. "
               f"The latest close is {'above' if latest>=sma20 else 'below'} its 20-bar average and {'above' if latest>=sma50 else 'below'} its 50-bar average. "
               f"RSI(14) is {rsi:.1f}; per-bar sample volatility is {sample_vol:.3f}%. This is a historical, rules-based snapshot, not a forecast or trade instruction.")
@@ -484,7 +505,7 @@ def market_summary(data:MarketSummaryRequest,request:Request):
                 break
             except (URLError,TimeoutError,OSError,ValueError,KeyError,IndexError,TypeError):
                 llm_status="FALLBACK_API_UNAVAILABLE"; break
-    return {"symbol":data.symbol.upper(),"timeframe":data.timeframe,"summary":summary,"verdict":verdict,"metrics":facts,"model":provider,"llm_status":llm_status,"data_source":market["source"],"data_timestamp":market["fetched_at"]}
+    return {"symbol":market.get("symbol",data.symbol.upper()),"provider":data.provider,"exchange":data.exchange,"timeframe":data.timeframe,"summary":summary,"verdict":verdict,"metrics":facts,"model":provider,"llm_status":llm_status,"data_source":market["source"],"data_timestamp":market["fetched_at"]}
 
 @app.get("/engines")
 def engines():

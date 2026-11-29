@@ -1,14 +1,16 @@
 """Alpaca IEX read-only data adapter. Requires user-configured market-data credentials."""
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import json
 import os
+import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request
 from .http import fetch_json
 
 REST = "https://data.alpaca.markets/v2"
-INTERVALS = {"1m": ("1Min", 60), "5m": ("5Min", 300), "15m": ("15Min", 900), "1h": ("1Hour", 3600), "4h": ("1Hour", 3600), "1d": ("1Day", 86400), "1w": ("1Day", 86400)}
+INTERVALS = {"1m": ("1Min", 60), "5m": ("5Min", 300), "15m": ("15Min", 900), "1h": ("1Hour", 3600), "4h": ("1Hour", 14400), "1d": ("1Day", 86400), "1w": ("1Day", 604800)}
 
 
 def credentials() -> tuple[str,str] | None:
@@ -40,37 +42,52 @@ def _get(path: str, params: dict) -> dict:
 
 def fetch_bars(symbol: str, timeframe: str = "1d", limit: int = 500) -> dict:
     symbol = symbol.upper().strip()
-    if not symbol.isalnum() or not 1 <= len(symbol) <= 16:
+    if not re.fullmatch(r"[A-Z0-9][A-Z0-9.]{0,15}", symbol):
         raise ValueError("Use a valid US equity symbol such as AAPL")
     if timeframe not in INTERVALS:
         raise ValueError("Alpaca IEX supports 1m, 5m, 15m, 1h, 4h, 1d and 1w bars")
     if not 30 <= limit <= 1000:
         raise ValueError("Candle limit must be from 30 to 1000")
     interval, seconds = INTERVALS[timeframe]
+    base_seconds = 3600 if timeframe == "4h" else 86400 if timeframe == "1w" else seconds
+    base_limit = limit * (4 if timeframe == "4h" else 5 if timeframe == "1w" else 1)
     end = datetime.now(timezone.utc)
     # Request enough calendar days to include 500 daily bars or the matching intraday history.
     days = min(3650, max(2, int(limit * seconds / 86400 * 5)))
-    data = _get(f"/stocks/{symbol}/bars", {"timeframe": interval, "start": (end - timedelta(days=days)).isoformat(), "end": end.isoformat(), "limit": limit, "feed": "iex", "adjustment": "all", "sort": "asc"})
+    data = _get(f"/stocks/{symbol}/bars", {"timeframe": interval, "start": (end - timedelta(days=days)).isoformat(), "end": end.isoformat(), "limit": base_limit, "feed": "iex", "adjustment": "all", "sort": "asc"})
     rows = data.get("bars", [])
     candles = []
     for row in rows:
         try:
             timestamp = datetime.fromisoformat(row["t"].replace("Z", "+00:00"))
-            candle = {"time": int(timestamp.timestamp()), "open": float(row["o"]), "high": float(row["h"]), "low": float(row["l"]), "close": float(row["c"]), "volume": float(row["v"]), "close_time": int(timestamp.timestamp() + seconds)}
+            candle = {"time": int(timestamp.timestamp()), "open": float(row["o"]), "high": float(row["h"]), "low": float(row["l"]), "close": float(row["c"]), "volume": float(row["v"]), "close_time": int(timestamp.timestamp() + base_seconds)}
         except (KeyError, TypeError, ValueError):
             raise RuntimeError("Equity provider returned malformed candle data") from None
         if candle["high"] < max(candle["open"], candle["close"]) or candle["low"] > min(candle["open"], candle["close"]) or candle["volume"] < 0:
             raise RuntimeError("Equity provider returned invalid OHLCV values")
         candles.append(candle)
-    if timeframe in ("1w", "4h"):
-        # Collapse hourly bars into 4-hour windows and daily bars into exchange weeks.
+    if timeframe == "1w":
+        # Aggregate daily IEX candles by New York exchange week.
         grouped = {}
         for candle in candles:
-            date = datetime.fromtimestamp(candle["time"], timezone.utc)
-            key = date.isocalendar()[:2] if timeframe == "1w" else (date.date().isoformat(), date.hour // 4)
+            date = datetime.fromtimestamp(candle["time"], ZoneInfo("America/New_York"))
+            key = date.isocalendar()[:2]
             group = grouped.setdefault(key, {**candle, "high": candle["high"], "low": candle["low"], "volume": 0})
             group["high"] = max(group["high"], candle["high"]); group["low"] = min(group["low"], candle["low"]); group["close"] = candle["close"]; group["volume"] += candle["volume"]; group["close_time"] = candle["close_time"]
         candles = list(grouped.values())
+    elif timeframe == "4h":
+        # Group four contiguous hourly candles from the start of each New York session.
+        sessions = {}
+        for candle in candles:
+            session = datetime.fromtimestamp(candle["time"], ZoneInfo("America/New_York")).date()
+            sessions.setdefault(session, []).append(candle)
+        aggregated = []
+        for hourly in sessions.values():
+            for offset in range(0, len(hourly), 4):
+                block = hourly[offset:offset + 4]
+                first, last = block[0], block[-1]
+                aggregated.append({"time": first["time"], "open": first["open"], "high": max(bar["high"] for bar in block), "low": min(bar["low"] for bar in block), "close": last["close"], "volume": sum(bar["volume"] for bar in block), "close_time": last["close_time"]})
+        candles = aggregated
     now = int(datetime.now(timezone.utc).timestamp())
     candles = [c for c in candles if c["close_time"] <= now]
     if len(candles) < 30:
