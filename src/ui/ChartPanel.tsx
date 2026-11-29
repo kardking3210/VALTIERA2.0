@@ -17,7 +17,13 @@ export const marketDataSymbol = (symbol: string, provider: MarketProvider) => {
   if (provider === 'equity' && parts.length > 1 && !['NASDAQ', 'NYSE', 'NYSEARCA', 'NYSE ARCA', 'ARCA', 'AMEX', 'NYSEAMERICAN', 'NYSE AMERICAN'].includes(parts[0].toUpperCase())) return '';
   let ticker = parts[parts.length - 1]?.toUpperCase() || '';
   if (provider === 'crypto' && /^[A-Z0-9]+\/[A-Z0-9]+$/.test(ticker)) ticker = ticker.replace('/', '');
-  return (provider === 'equity' ? /^[A-Z0-9][A-Z0-9.]{0,15}$/ : /^[A-Z0-9]+$/).test(ticker) ? ticker : '';
+  if (provider === 'index') ticker = ({ SPX: '^GSPC', DJI: '^DJI', NDX: '^NDX', IXIC: '^IXIC', VIX: '^VIX' } as Record<string, string>)[ticker] || ticker;
+  const validTicker = provider === 'equity'
+    ? /^[A-Z0-9][A-Z0-9.]{0,15}$/.test(ticker)
+    : provider === 'index'
+      ? /^\^?[A-Z0-9][A-Z0-9._-]{0,19}$/.test(ticker)
+      : /^[A-Z0-9]+$/.test(ticker);
+  return validTicker ? ticker : '';
 };
 type Summary = { symbol: string; provider: string; exchange: string; timeframe: string; summary: string; verdict: string; metrics: Record<string, unknown>; model: string; data_source: string; data_timestamp: string };
 const display = (value: unknown, digits = 2) => typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString(undefined, { maximumFractionDigits: digits }) : typeof value === 'string' ? value : 'Unavailable';
@@ -56,7 +62,16 @@ export default function ChartPanel({ market }: { market: ChartMarket }) {
     if (!ticker) { setError('Enter a supported ticker for the selected data provider.'); return; }
     setBusy(true);
     try { const result = await api<Summary>('/market-data/summary', { method: 'POST', body: JSON.stringify({ symbol: ticker, provider: market.provider, timeframe, exchange: market.symbol.includes(':') ? market.symbol.split(':')[0] : 'Not specified' }), signal: controller.signal }); if (id === requestId.current) setSummary(result); }
-    catch (e) { if (!controller.signal.aborted && id === requestId.current) setError(e instanceof Error ? e.message : 'Unable to summarize this market.'); }
+    catch (e) {
+      if (!controller.signal.aborted && id === requestId.current) {
+        const message = e instanceof Error ? e.message : 'Unable to summarize this market.';
+        if (/ALPACA_API_KEY.*ALPACA_SECRET_KEY|ALPACA_SECRET_KEY.*ALPACA_API_KEY/i.test(message)) {
+          setError('Equity summaries are temporarily unavailable. Configure Alpaca market-data credentials on the backend to enable analysis.');
+        } else if (/FMP_API_KEY/i.test(message)) {
+          setError('This market summary needs FMP historical-data access. Configure FMP_API_KEY on the backend to enable it.');
+        } else setError(message);
+      }
+    }
     finally { if (id === requestId.current) setBusy(false); }
   };
 

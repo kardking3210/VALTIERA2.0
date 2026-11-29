@@ -12,6 +12,7 @@ PROVIDERS = {
     "forex": ("FMP Forex (end-of-day)", "Forex"),
     "futures": ("FMP futures series (end-of-day)", "Futures"),
     "commodities": ("FMP commodities (end-of-day)", "Commodities"),
+    "index": ("FMP index history (end-of-day)", "Index"),
 }
 
 
@@ -21,17 +22,18 @@ def configured() -> bool:
 
 def fetch_bars(asset_class: str, symbol: str, timeframe: str = "1d", limit: int = 500) -> dict:
     if asset_class not in PROVIDERS:
-        raise ValueError("Select forex, futures, or commodities")
+        raise ValueError("Select an index, forex, futures, or commodity symbol")
     symbol = symbol.upper().strip()
-    if not symbol.isalnum() or not 3 <= len(symbol) <= 20:
-        raise ValueError("Use the symbol format listed by FMP, for example EURUSD for forex")
+    valid_symbol = ((symbol.startswith("^") and symbol[1:].isalnum() and 2 <= len(symbol) <= 21) or (symbol.isalnum() and 3 <= len(symbol) <= 20)) if asset_class == "index" else (symbol.isalnum() and 3 <= len(symbol) <= 20)
+    if not valid_symbol:
+        raise ValueError("Use the symbol format listed by FMP; index symbols may use a leading ^, for example ^GSPC")
     if timeframe not in {"1d", "1w"}:
         raise ValueError("FMP model history currently supports daily and weekly candles for these markets")
     if not 30 <= limit <= 1000:
         raise ValueError("Candle limit must be from 30 to 1000")
     key = os.getenv("FMP_API_KEY", "").strip()
     if not key:
-        raise RuntimeError("Other-market history requires FMP_API_KEY in backend/.env; the key stays on the backend")
+        raise RuntimeError("Index and other-market history require FMP_API_KEY in the backend environment; the key stays server-side")
     end = datetime.now(timezone.utc).date()
     start = end - timedelta(days=int(limit * (7 if timeframe == "1w" else 2.2)))
     params = urlencode({"symbol": symbol, "from": start.isoformat(), "to": end.isoformat(), "apikey": key})

@@ -152,6 +152,7 @@ def test_result_summary_uses_only_the_latest_structured_output(monkeypatch,user,
     ("crypto","ETHUSDT","4h","Binance ETH candles"),
     ("equity","BRK.B","1d","Alpaca NVDA candles"),
     ("forex","EURUSD","1d","FMP EURUSD candles"),
+    ("index","^GSPC","1d","FMP S&P 500 index candles"),
 ])
 def test_market_summary_fetches_the_requested_instrument_and_provider(monkeypatch,asset_provider,symbol,timeframe,source):
     candles=[]
@@ -207,13 +208,14 @@ def test_alpaca_four_hour_timeframe_aggregates_hourly_session_candles(monkeypatc
     assert result["candles"][1]["open"]==result["candles"][0]["open"]+4
 
 
-def test_index_summary_fails_clearly_without_substituting_an_asset():
+def test_index_summary_reports_missing_fmp_credentials_clearly(monkeypatch):
+    monkeypatch.delenv("FMP_API_KEY",raising=False)
     api_module.market_summary_attempts.clear()
     request=Request({"type":"http","method":"POST","path":"/market-data/summary","headers":[],"client":("index-check",8000),"scheme":"http","server":("testserver",80),"query_string":b""})
     with pytest.raises(HTTPException) as error:
         market_summary(MarketSummaryRequest(symbol="NIFTY",timeframe="1d",provider="index",exchange="NSE"),request)
-    assert error.value.status_code==422
-    assert "no other asset was substituted" in error.value.detail
+    assert error.value.status_code==502
+    assert "FMP_API_KEY" in error.value.detail
 
 
 def test_crypto_summary_rejects_exchange_mismatch_instead_of_querying_binance():

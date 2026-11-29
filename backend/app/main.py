@@ -67,7 +67,7 @@ class MarketHistoryRequest(BaseModel):
     peer_symbol: str|None=Field(default=None,min_length=5,max_length=20,pattern=r"^[A-Za-z0-9]+$")
     provider: Literal["crypto","equity","forex","futures","commodities"]="crypto"
 class MarketSummaryRequest(BaseModel):
-    symbol: str=Field(default="BTCUSDT",min_length=1,max_length=20,pattern=r"^[A-Za-z0-9.]+$")
+    symbol: str=Field(default="BTCUSDT",min_length=1,max_length=21,pattern=r"^\^?[A-Za-z0-9.]+$")
     timeframe: str="1h"
     provider: Literal["crypto","equity","index","forex","futures","commodities"]="crypto"
     exchange: str=Field(default="Not specified",max_length=32)
@@ -235,7 +235,7 @@ def market_coverage():
     return {"providers":[
         {"asset_class":"crypto","provider":"Binance Spot","status":"AVAILABLE_PUBLIC","capabilities":["history","live quotes","candles"]},
         {"asset_class":"us_equities","provider":"Alpaca IEX","status":"AVAILABLE_CONFIGURED" if alpaca_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["history","live trades","bars"],"feed":"IEX only; not consolidated US market coverage"},
-        {"asset_class":"indices","provider":"Not configured","status":"UNAVAILABLE","capabilities":[],"note":"No historical index data provider is connected."},
+        {"asset_class":"indices","provider":"FMP","status":"AVAILABLE_HISTORY_ONLY" if fmp_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["daily history","weekly history"],"note":"Index symbol coverage and historical-data entitlements depend on the FMP account plan."},
         {"asset_class":"futures","provider":"FMP","status":"AVAILABLE_HISTORY_ONLY" if fmp_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["daily history","weekly history"],"note":"Symbol coverage depends on FMP plan; exchange-direct futures feed is not configured."},
         {"asset_class":"forex","provider":"FMP","status":"AVAILABLE_HISTORY_ONLY" if fmp_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["daily history","weekly history"]},
         {"asset_class":"commodities","provider":"FMP","status":"AVAILABLE_HISTORY_ONLY" if fmp_provider.configured() else "NEEDS_API_CREDENTIALS","capabilities":["daily history","weekly history"]},
@@ -450,7 +450,6 @@ def market_summary(data:MarketSummaryRequest,request:Request):
     cache_key=(data.provider,data.symbol.upper(),data.timeframe,data.exchange.upper())
     cached=market_summary_cache.get(cache_key)
     if cached and now-cached[0]<30: return cached[1]
-    if data.provider=="index": raise HTTPException(422,"Index history is not configured. The chart is available, but VALTIERA has no historical index data provider connected; no other asset was substituted.")
     if data.provider=="crypto" and data.exchange.upper() not in {"BINANCE","NOT SPECIFIED"}: raise HTTPException(422,"Crypto history is currently connected to Binance Spot only. Select the Binance chart listing or use a provider with matching exchange coverage; no other exchange data was substituted.")
     if data.provider=="equity" and data.exchange.upper() not in {"NOT SPECIFIED","NASDAQ","NYSE","NYSEARCA","NYSE ARCA","ARCA","AMEX","NYSEAMERICAN","NYSE AMERICAN"}: raise HTTPException(422,"Equity history is connected to US listings through Alpaca IEX. This chart exchange cannot be mapped safely to that feed; no other listing was substituted.")
     try:
@@ -477,7 +476,7 @@ def market_summary(data:MarketSummaryRequest,request:Request):
     try:
         if data.provider=="crypto": broader=fetch_candles(data.symbol,broader_tf,220)
         elif data.provider=="equity": broader=alpaca_provider.fetch_bars(data.symbol,broader_tf,220)
-        elif data.provider in {"forex","futures","commodities"}: broader=fmp_provider.fetch_bars(data.provider,data.symbol,broader_tf,220)
+        elif data.provider in {"index","forex","futures","commodities"}: broader=fmp_provider.fetch_bars(data.provider,data.symbol,broader_tf,220)
         else: broader=None
         broader_candles=broader.get("candles",[]) if broader else []
         if broader and broader.get("symbol","").upper()==data.symbol.upper() and broader.get("timeframe")==broader_tf and len(broader_candles)>=30:
