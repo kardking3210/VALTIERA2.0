@@ -24,6 +24,7 @@ type Props = {
  */
 export default function BlueprintReveal({ kind, code, label, className = '' }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const progressRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     const el = rootRef.current;
@@ -61,23 +62,30 @@ export default function BlueprintReveal({ kind, code, label, className = '' }: P
       structures.forEach(prepareStroke);
 
       gsap.set(gridLines, { opacity: 0 });
-      gsap.set(nodes, { opacity: 0, scale: 0.4, transformOrigin: 'center center' });
+      gsap.set(nodes, { opacity: 0, scale: 0.3, transformOrigin: 'center center' });
       gsap.set(labels, { opacity: 0, y: 6 });
 
       const tl = gsap.timeline({
         scrollTrigger: {
           trigger: el,
-          start: 'top 92%',
-          end: 'top 26%',
-          scrub: 0.65,
+          start: 'top 84%',
+          end: 'center 38%',
+          scrub: 0.5,
+          invalidateOnRefresh: true,
+          onUpdate: self => {
+            if (progressRef.current) {
+              const pct = Math.round(self.progress * 100);
+              progressRef.current.textContent = `${String(pct).padStart(3, '0')}%`;
+            }
+          },
         },
       });
 
-      tl.to(gridLines, { opacity: 1, duration: 0.25, stagger: 0.02, ease: 'none' }, 0)
-        .to(guides, { strokeDashoffset: 0, duration: 0.35, stagger: 0.03, ease: 'power1.inOut' }, 0.12)
-        .to(structures, { strokeDashoffset: 0, duration: 0.5, stagger: 0.05, ease: 'power2.out' }, 0.32)
-        .to(nodes, { opacity: 1, scale: 1, duration: 0.2, stagger: 0.03, ease: 'back.out(1.6)' }, 0.72)
-        .to(labels, { opacity: 1, y: 0, duration: 0.25, stagger: 0.03, ease: 'power2.out' }, 0.75);
+      tl.to(gridLines, { opacity: 1, duration: 0.22, stagger: 0.02, ease: 'none' }, 0)
+        .to(guides, { strokeDashoffset: 0, duration: 0.35, stagger: 0.03, ease: 'power1.inOut' }, 0.1)
+        .to(structures, { strokeDashoffset: 0, duration: 0.52, stagger: 0.05, ease: 'power2.out' }, 0.3)
+        .to(nodes, { opacity: 1, scale: 1, duration: 0.18, stagger: 0.03, ease: 'back.out(1.6)' }, 0.72)
+        .to(labels, { opacity: 1, y: 0, duration: 0.22, stagger: 0.03, ease: 'power2.out' }, 0.76);
     }, el);
 
     return () => ctx.revert();
@@ -94,7 +102,10 @@ export default function BlueprintReveal({ kind, code, label, className = '' }: P
     <div ref={rootRef} className={`bp-frame ${className}`.trim()} aria-hidden="true">
       <div className="bp-header">
         <span className="bp-label">{code}</span>
-        <span className="bp-label">{label}</span>
+        <span className="bp-header-right">
+          <span className="bp-label">{label}</span>
+          <span ref={progressRef} className="bp-progress">100%</span>
+        </span>
       </div>
 
       <svg viewBox={viewBox} className="bp-svg" fill="none">

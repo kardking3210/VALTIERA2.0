@@ -505,11 +505,25 @@
 .bp-header {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 12px;
   font-family: var(--vlt-mono);
   font-size: 9px;
   letter-spacing: 0.14em;
   color: var(--vlt-muted);
   margin-bottom: 8px;
+}
+
+.bp-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bp-progress {
+  color: var(--vlt-violet);
+  font-size: 9px;
+  letter-spacing: 0.12em;
 }
 
 .bp-svg {
@@ -519,7 +533,7 @@
 }
 
 .bp-grid-line {
-  stroke: rgba(197, 198, 208, 0.07);
+  stroke: rgba(197, 198, 208, 0.11);
   stroke-width: 1;
 }
 

@@ -163,7 +163,11 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
       });
     });
 
-    return () => ctx.revert();
+    const refreshId = window.requestAnimationFrame(() => ScrollTrigger.refresh());
+    return () => {
+      window.cancelAnimationFrame(refreshId);
+      ctx.revert();
+    };
   }, []);
 
   return (
