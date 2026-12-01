@@ -3,6 +3,8 @@ import { ArrowRight, ArrowUpRight, Menu, X } from 'lucide-react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import BlueprintReveal, { type BlueprintKind } from './BlueprintReveal';
+import LiquidCursorLens from './LiquidCursorLens';
+import { useClipPathReveals } from './useClipPathReveals';
 import { useJellyScroll } from './useJellyScroll';
 import ValtieraEmblem3D from './ValtieraEmblem3D';
 import './landing.css';
@@ -133,6 +135,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
   });
 
   useJellyScroll();
+  useClipPathReveals();
 
   useEffect(() => {
     if (!introVisible) return;
@@ -235,6 +238,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
       <main id="top">
         {/* HERO SECTION */}
         <section className="vlt-hero" aria-label="Hero">
+          <LiquidCursorLens variant="hero" />
           <div className="vlt-hero-bg-type" aria-hidden="true">
             <span>MATHEMATICS</span>
             <span>MODELS</span>
@@ -274,7 +278,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
               </div>
             </div>
 
-            <div className="vlt-hero-emblem-col">
+            <div className="vlt-hero-emblem-col" data-clip="circle">
               <ValtieraEmblem3D variant="hero" className="vlt-hero-emblem" />
               <div className="vlt-emblem-caption">
                 <span>DRAG TO ROTATE</span>
@@ -292,7 +296,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
 
         <div className="vlt-sections">
           {/* POST-HERO BLUEPRINT TRANSITION */}
-          <section className="vlt-blueprint-transition" aria-label="Geometric blueprint transition">
+          <section className="vlt-blueprint-transition" data-clip="diagonal" aria-label="Geometric blueprint transition">
             <div className="vlt-blueprint-transition-inner" data-jelly="visual" data-jelly-parallax="0.035">
               <BlueprintReveal
                 kind="hero-transition"
@@ -331,6 +335,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
 
           {/* 02. QUANTITATIVE MODELS — BLUEPRINT REVEAL */}
           <section id="models" className="vlt-section vlt-models">
+            <LiquidCursorLens variant="models" />
             <div className="vlt-section-head vlt-reveal" data-jelly="text">
               <div>
                 <span className="vlt-kicker">02 / QUANTITATIVE MODELS</span>
@@ -343,7 +348,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
 
             <div className="vlt-models-grid" data-jelly="visual">
               {MODEL_CATEGORIES.map(item => (
-                <article key={item.code} className="vlt-model-block vlt-reveal">
+                <article key={item.code} className="vlt-model-block vlt-reveal" data-clip="polygon">
                   <BlueprintReveal kind={item.kind} code={item.code} label={item.label} />
                   <div className="vlt-model-body">
                     <span className="vlt-model-status">{item.status}</span>
@@ -404,7 +409,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
               ))}
             </div>
 
-            <div className="vlt-philosophy-band vlt-reveal">
+            <div className="vlt-philosophy-band vlt-reveal" data-clip="diagonal">
               <div className="vlt-philosophy-lead">
                 <div data-jelly="text">
                   <span className="vlt-kicker">05 / RESEARCH PHILOSOPHY</span>
@@ -413,7 +418,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
                     <span className="vlt-serif-inline"> execution.</span>
                   </h2>
                 </div>
-                <div className="vlt-philosophy-blueprint" data-jelly="visual" data-jelly-parallax="0.03">
+                <div className="vlt-philosophy-blueprint" data-jelly="visual" data-jelly-parallax="0.03" data-clip="polygon">
                   <BlueprintReveal
                     kind="philosophy"
                     code="BP-05 // AXIOMS"
@@ -441,7 +446,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
           </section>
 
           {/* 05. PRODUCT TERMINAL SHOWCASE */}
-          <section className="vlt-section vlt-terminal-entry vlt-reveal" data-jelly="visual">
+          <section className="vlt-section vlt-terminal-entry vlt-reveal" data-jelly="visual" data-clip="fullscreen">
             <div className="vlt-terminal-card">
               <div className="vlt-terminal-copy">
                 <span className="vlt-kicker">06 / VALTIÉRA 2.0 ENVIRONMENT</span>
@@ -472,7 +477,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
           </section>
 
           {/* 06. FINAL PARTICLE RECONSTRUCTION & CTA */}
-          <section className="vlt-section vlt-closing">
+          <section className="vlt-section vlt-closing" data-clip="fullscreen">
             <div className="vlt-closing-emblem" data-jelly="visual" data-jelly-parallax="0.045">
               <ValtieraEmblem3D variant="closing" className="vlt-closing-3d" />
             </div>
