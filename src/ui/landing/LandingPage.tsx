@@ -295,18 +295,6 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
         </section>
 
         <div className="vlt-sections">
-          {/* POST-HERO BLUEPRINT TRANSITION */}
-          <section className="vlt-blueprint-transition" data-clip="diagonal" aria-label="Geometric blueprint transition">
-            <div className="vlt-blueprint-transition-inner" data-jelly="visual" data-jelly-parallax="0.035">
-              <BlueprintReveal
-                kind="hero-transition"
-                code="BP-00 // DATUM"
-                label="MATHEMATICAL CONSTRUCTION · V-AXIS"
-                className="bp-frame-wide"
-              />
-            </div>
-          </section>
-
           {/* 01. PRODUCT — FIVE FUNDAMENTAL AREAS */}
           <section id="platform" className="vlt-section vlt-platform">
             <div className="vlt-section-head vlt-reveal" data-jelly="text">
