@@ -3,6 +3,7 @@ import { ArrowRight, ArrowUpRight, BarChart3, BookOpen, ChevronDown, ChevronRigh
 import { api, apiBase, authToken, post } from '../data/api';
 import { models, researchWorkspaces, type Model } from '../data/models';
 import ChartPanel, { type ChartMarket } from './ChartPanel';
+import Landing from './landing/LandingPage';
 
 type Page = 'models' | 'backtest' | 'markets' | 'risk' | 'paper' | 'architecture';
 type User = { id: number; name: string; email: string };
@@ -81,21 +82,6 @@ if (page === 'landing') return <><Landing onExplore={enter} onSignIn={() => setL
       <footer className="terminal-disclosure">VALTIERA is a quantitative research environment. Historical simulations are not live performance or forecasts. Market data can be delayed, incomplete or unavailable. No orders are sent, no assets are held and nothing on this platform is investment advice.</footer>
     </main>
     {loginOpen && <LoginDialog close={() => setLoginOpen(false)} onLogin={login}/ >}
-  </div>;
-}
-
-function Landing({ onExplore, onSignIn }: { onExplore: () => void; onSignIn: () => void }) {
-  return <div className="landing-page valtiera-page">
-    <header className="quant-nav"><a href="#top" className="quant-brand"><Mark/><span>VALTIERA</span></a><nav aria-label="Main navigation"><a href="#platform">Platform</a><a href="#models">Quant models</a><a href="#research">Research</a></nav><div className="quant-nav-actions"><button className="quant-signin" onClick={onSignIn}>Sign in</button><button className="quant-launch" onClick={onExplore}>Launch terminal <ArrowUpRight size={15}/></button></div></header>
-    <main id="top" className="quant-main">
-      <section id="platform" className="quant-hero">
-        <div className="quant-hero-copy"><span className="quant-overline"><i/> QUANTITATIVE INTELLIGENCE. ALGORITHMIC PRECISION.</span><h1>Markets are mathematical.<br/><em>We build the models.</em></h1><p>Research, simulate and measure strategies with transparent methods and historical data.</p><div className="quant-hero-actions"><button className="quant-launch large" onClick={onExplore}>Explore the terminal <ArrowRight size={16}/></button><a href="#models">Discover our models <ArrowUpRight size={14}/></a></div><div className="quant-principles"><span>01 / MATHEMATICS</span><span>02 / MARKET DATA</span><span>03 / PAPER EXECUTION</span></div></div>
-        <div className="quant-visual" aria-label="Animated quantitative market visualization"><div className="quant-visual-top"><span>MODEL SURFACE / BTC-USD</span><span>HISTORICAL SERIES</span></div><svg viewBox="0 0 700 430" role="img" aria-label="Illustrative market paths and statistical bands"><defs><linearGradient id="quant-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#9568ff" stopOpacity=".22"/><stop offset="1" stopColor="#9568ff" stopOpacity="0"/></linearGradient><filter id="quant-glow"><feGaussianBlur stdDeviation="5" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs><g className="quant-grid-lines"><path d="M25 70H680M25 145H680M25 220H680M25 295H680M25 370H680M90 35V390M220 35V390M350 35V390M480 35V390M610 35V390"/></g><path className="quant-band" d="M28 240 C90 210 125 220 180 190S260 176 310 205 405 167 460 151 545 168 590 126 645 115 680 92L680 230C625 257 610 271 560 246S490 280 440 278 360 305 310 270 235 290 180 278 95 305 28 320Z"/><path className="quant-line secondary" d="M28 285 C90 255 125 265 180 240S260 225 310 246 405 205 460 193 545 202 590 172 645 163 680 143"/><path className="quant-line primary" d="M28 302 C90 275 125 258 180 249S260 208 310 230 405 190 460 174 545 202 590 148 645 138 680 112"/><path className="quant-line mean" d="M28 322 C95 306 125 290 180 281S260 256 310 253 405 235 460 220 545 220 590 207 645 195 680 182"/><g className="quant-points" filter="url(#quant-glow)"><circle cx="180" cy="249" r="3"/><circle cx="310" cy="230" r="3"/><circle cx="460" cy="174" r="3"/><circle cx="590" cy="148" r="3"/><circle cx="680" cy="112" r="4"/></g><g className="quant-axis-labels"><text x="30" y="414">T−48h</text><text x="310" y="414">T−24h</text><text x="625" y="414">NOW</text><text x="32" y="54">+2Ïƒ</text><text x="32" y="222">Î¼</text><text x="32" y="350">−2Ïƒ</text></g></svg><div className="quant-equation"><span>STATE ESTIMATE</span><b>Î¼<sub>t</sub> + Î» · Ïƒ<sub>t</sub></b><i>FILTERED</i></div><div className="quant-visual-glow"/></div>
-      </section>
-      <section id="models" className="quant-section"><div className="quant-section-heading"><span className="quant-overline">RESEARCH ENGINES / {models.length} CALCULATIONS</span><h2>Evidence before execution.</h2></div><div className="quant-method-grid">{models.slice(0, 4).map(model => <article key={model.id}><span>{model.number} / {model.family.toUpperCase()}</span><b>{model.name}</b><p>{model.description}</p></article>)}</div></section>
-      <section id="research" className="quant-research"><span className="quant-overline">RESEARCH. SIMULATE. ANALYSE. EXECUTE.</span><h2>Build conviction from measurable evidence.</h2><p>Run transparent models on historical observations, inspect assumptions and simulate strategies in a paper-only workflow.</p><button className="quant-launch large" onClick={onExplore}>Explore the platform <ArrowRight size={16}/></button></section>
-      <footer className="quant-footer"><a href="#top" className="quant-brand"><Mark/><span>VALTIERA</span></a><span>MATHEMATICS. DATA. MODELS. STRATEGIES. EXECUTION.</span><small>Research only. Historical results are not live performance or a promise of future outcomes.</small></footer>
-    </main>
   </div>;
 }
 
