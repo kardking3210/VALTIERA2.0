@@ -529,6 +529,11 @@
   stroke-dasharray: 3 4;
 }
 
+.bp-guide {
+  stroke: rgba(197, 198, 208, 0.24);
+  stroke-width: 0.9;
+}
+
 .bp-primary {
   stroke: var(--vlt-silver);
   stroke-width: 1.4;
@@ -545,9 +550,40 @@
 }
 
 .bp-svg-text {
-  fill: var(--vlt-text);
+  fill: var(--vlt-muted);
   font-family: var(--vlt-mono);
-  font-size: 11px;
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+}
+
+/* Post-hero & Philosophy blueprint containers */
+.vlt-blueprint-transition {
+  padding: clamp(20px, 3vw, 44px) 0 clamp(32px, 4vw, 60px);
+  border-top: 1px solid var(--vlt-line-soft);
+}
+
+.vlt-blueprint-transition-inner {
+  max-width: 980px;
+  margin: 0 auto;
+}
+
+.bp-frame-wide {
+  padding: 18px 22px;
+  background: linear-gradient(180deg, rgba(11, 11, 16, 0.72), rgba(5, 5, 7, 0.95));
+  border: 1px solid var(--vlt-line-soft);
+}
+
+.vlt-philosophy-blueprint {
+  margin-top: 28px;
+}
+
+.bp-frame-philosophy {
+  padding: 16px 18px;
+}
+
+.vlt-landing [data-jelly],
+.vlt-landing [data-jelly-parallax] {
+  will-change: transform;
 }
 
 .vlt-model-status {
@@ -866,5 +902,10 @@
   .vlt-btn-outline,
   .vlt-btn-terminal {
     transition: none;
+  }
+  .vlt-landing [data-jelly],
+  .vlt-landing [data-jelly-parallax] {
+    will-change: auto;
+    transform: none !important;
   }
 }

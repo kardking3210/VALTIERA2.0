@@ -279,7 +279,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
             </div>
           </div>
 
-          <div className="vlt-hero-meta">
+          <div className="vlt-hero-meta" data-jelly="text">
             <span>01 / MATHEMATICS</span>
             <span>02 / MARKET DATA</span>
             <span>03 / PAPER EXECUTION</span>
@@ -287,9 +287,21 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
         </section>
 
         <div className="vlt-sections">
+          {/* POST-HERO BLUEPRINT TRANSITION */}
+          <section className="vlt-blueprint-transition" aria-label="Geometric blueprint transition">
+            <div className="vlt-blueprint-transition-inner" data-jelly="visual" data-jelly-parallax="0.035">
+              <BlueprintReveal
+                kind="hero-transition"
+                code="BP-00 // DATUM"
+                label="MATHEMATICAL CONSTRUCTION · V-AXIS"
+                className="bp-frame-wide"
+              />
+            </div>
+          </section>
+
           {/* 01. PRODUCT — FIVE FUNDAMENTAL AREAS */}
           <section id="platform" className="vlt-section vlt-platform">
-            <div className="vlt-section-head vlt-reveal">
+            <div className="vlt-section-head vlt-reveal" data-jelly="text">
               <div>
                 <span className="vlt-kicker">01 / RESEARCH ARCHITECTURE</span>
                 <h2>
@@ -302,7 +314,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
               </p>
             </div>
 
-            <div className="vlt-areas-list" data-jelly>
+            <div className="vlt-areas-list" data-jelly="visual">
               {FUNDAMENTAL_AREAS.map(area => (
                 <article key={area.num} className="vlt-area-row vlt-reveal">
                   <span className="vlt-area-num">{area.num}</span>
@@ -315,7 +327,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
 
           {/* 02. QUANTITATIVE MODELS — BLUEPRINT REVEAL */}
           <section id="models" className="vlt-section vlt-models">
-            <div className="vlt-section-head vlt-reveal">
+            <div className="vlt-section-head vlt-reveal" data-jelly="text">
               <div>
                 <span className="vlt-kicker">02 / QUANTITATIVE MODELS</span>
                 <h2>Mathematics at the core.</h2>
@@ -325,7 +337,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
               </p>
             </div>
 
-            <div className="vlt-models-grid" data-jelly>
+            <div className="vlt-models-grid" data-jelly="visual">
               {MODEL_CATEGORIES.map(item => (
                 <article key={item.code} className="vlt-model-block vlt-reveal">
                   <BlueprintReveal kind={item.kind} code={item.code} label={item.label} />
@@ -342,7 +354,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
 
           {/* 03. MARKET RESEARCH COVERAGE */}
           <section id="research" className="vlt-section vlt-coverage">
-            <div className="vlt-section-head vlt-reveal">
+            <div className="vlt-section-head vlt-reveal" data-jelly="text">
               <div>
                 <span className="vlt-kicker">03 / MARKET COVERAGE</span>
                 <h2>Study behaviour across markets.</h2>
@@ -352,7 +364,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
               </p>
             </div>
 
-            <div className="vlt-coverage-table" data-jelly>
+            <div className="vlt-coverage-table" data-jelly="visual">
               {MARKET_COVERAGE.map((row, idx) => (
                 <div key={row.asset} className="vlt-coverage-row vlt-reveal">
                   <span className="vlt-coverage-idx">0{idx + 1}</span>
@@ -368,7 +380,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
 
           {/* 04. STRATEGY SIMULATION & RESEARCH PHILOSOPHY */}
           <section id="about" className="vlt-section vlt-simulation">
-            <div className="vlt-section-head vlt-reveal">
+            <div className="vlt-section-head vlt-reveal" data-jelly="text">
               <div>
                 <span className="vlt-kicker">04 / STRATEGY SIMULATION</span>
                 <h2>Test the hypothesis. Measure the outcome.</h2>
@@ -378,7 +390,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
               </p>
             </div>
 
-            <div className="vlt-pipeline" data-jelly>
+            <div className="vlt-pipeline" data-jelly="visual">
               {SIMULATION_STAGES.map(stage => (
                 <div key={stage.step} className="vlt-pipeline-step vlt-reveal">
                   <span>{stage.step}</span>
@@ -388,16 +400,26 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
               ))}
             </div>
 
-            <div className="vlt-philosophy-band vlt-reveal" data-jelly>
+            <div className="vlt-philosophy-band vlt-reveal">
               <div className="vlt-philosophy-lead">
-                <span className="vlt-kicker">05 / RESEARCH PHILOSOPHY</span>
-                <h2>
-                  Evidence before
-                  <span className="vlt-serif-inline"> execution.</span>
-                </h2>
+                <div data-jelly="text">
+                  <span className="vlt-kicker">05 / RESEARCH PHILOSOPHY</span>
+                  <h2>
+                    Evidence before
+                    <span className="vlt-serif-inline"> execution.</span>
+                  </h2>
+                </div>
+                <div className="vlt-philosophy-blueprint" data-jelly="visual" data-jelly-parallax="0.03">
+                  <BlueprintReveal
+                    kind="philosophy"
+                    code="BP-05 // AXIOMS"
+                    label="SYMMETRY · INVARIANCE · PROOF"
+                    className="bp-frame-philosophy"
+                  />
+                </div>
               </div>
 
-              <div className="vlt-principles-col">
+              <div className="vlt-principles-col" data-jelly="text">
                 <article>
                   <h4>MATHEMATICAL DISCIPLINE</h4>
                   <p>Use established mathematical and statistical frameworks to investigate market behaviour.</p>
@@ -415,7 +437,7 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
           </section>
 
           {/* 05. PRODUCT TERMINAL SHOWCASE */}
-          <section className="vlt-section vlt-terminal-entry vlt-reveal" data-jelly>
+          <section className="vlt-section vlt-terminal-entry vlt-reveal" data-jelly="visual">
             <div className="vlt-terminal-card">
               <div className="vlt-terminal-copy">
                 <span className="vlt-kicker">06 / VALTIÉRA 2.0 ENVIRONMENT</span>
@@ -447,10 +469,10 @@ export default function LandingPage({ onExplore, onSignIn }: Props) {
 
           {/* 06. FINAL PARTICLE RECONSTRUCTION & CTA */}
           <section className="vlt-section vlt-closing">
-            <div className="vlt-closing-emblem">
+            <div className="vlt-closing-emblem" data-jelly="visual" data-jelly-parallax="0.045">
               <ValtieraEmblem3D variant="closing" className="vlt-closing-3d" />
             </div>
-            <div className="vlt-closing-copy vlt-reveal">
+            <div className="vlt-closing-copy vlt-reveal" data-jelly="text">
               <span className="vlt-kicker">VALTIÉRA</span>
               <h2>
                 Research before
